@@ -10,6 +10,7 @@ import {
   getCapture,
   getStorageInfo,
   listAttentionItems,
+  listRecentCaptures,
   updateItemStatus,
 } from './storage.js'
 
@@ -55,9 +56,69 @@ test('capture handoff persists SQLite records and keeps raw response immutable',
   const storedCapture = await getCapture(capture.capture.id)
   assert.equal(storedCapture.rawResponse, 'full text')
   assert.equal(storedCapture.items.length, 2)
+  assert.equal(storedCapture.conversationId, undefined)
+  assert.equal(storedCapture.agentSessionId, undefined)
   assert.equal(storedCapture.items.find((item) => item.id === updated.id)?.status, 'done')
 
   await fs.access(path.join(tempRoot, 'auto-checklist.db'))
+})
+
+test('capture metadata is persisted and searchable for operator trace lookup', async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'auto-checklist-'))
+  process.env.AUTO_CHECKLIST_HOME = tempRoot
+
+  const result = await captureHandoff({
+    source: 'codex',
+    workspacePath: '/Users/minseok/git/auto-checklist',
+    summary: 'metadata trace sample',
+    rawResponse: 'full text',
+    conversationId: 'conv_task_009',
+    agentSessionId: 'session_task_009',
+    items: [
+      {
+        title: 'Verify trace metadata',
+        details: 'Search should find this capture by conversation and session',
+        kind: 'needs_human',
+        priority: 'high',
+      },
+    ],
+  })
+
+  const storedCapture = await getCapture(result.capture.id)
+  assert.equal(storedCapture.conversationId, 'conv_task_009')
+  assert.equal(storedCapture.agentSessionId, 'session_task_009')
+
+  const byConversation = await listRecentCaptures({ searchQuery: 'conv_task_009' })
+  assert.equal(byConversation.some((capture) => capture.id === result.capture.id), true)
+
+  const bySession = await listAttentionItems({ searchQuery: 'session_task_009' })
+  assert.equal(bySession.some((item) => item.captureId === result.capture.id), true)
+})
+
+test('blank trace metadata is normalized away', async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'auto-checklist-'))
+  process.env.AUTO_CHECKLIST_HOME = tempRoot
+
+  const result = await captureHandoff({
+    source: 'codex',
+    workspacePath: '/Users/minseok/git/auto-checklist',
+    summary: 'blank metadata sample',
+    rawResponse: 'full text',
+    conversationId: '   ',
+    agentSessionId: '',
+    items: [
+      {
+        title: 'Ignore blank trace metadata',
+        details: 'Whitespace-only metadata should not be treated as meaningful trace info',
+        kind: 'needs_human',
+        priority: 'medium',
+      },
+    ],
+  })
+
+  const storedCapture = await getCapture(result.capture.id)
+  assert.equal(storedCapture.conversationId, undefined)
+  assert.equal(storedCapture.agentSessionId, undefined)
 })
 
 test('attention list respects workspace filtering', async () => {

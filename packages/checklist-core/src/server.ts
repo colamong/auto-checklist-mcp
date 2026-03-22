@@ -82,6 +82,15 @@ function buildSearchPattern(value: string) {
   return `%${value.trim().toLocaleLowerCase()}%`
 }
 
+function normalizeOptionalTraceMetadata(value: unknown) {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+
+  const normalized = value.trim()
+  return normalized.length > 0 ? normalized : undefined
+}
+
 function ensureStorageRoot() {
   const root = getStorageRoot()
 
@@ -145,6 +154,8 @@ function mapCaptureRecord(row: Record<string, unknown>): CaptureRecord {
     rawResponse: String(row.raw_response),
     capturedAt: String(row.captured_at),
     createdAt: String(row.created_at),
+    conversationId: normalizeOptionalTraceMetadata(row.conversation_id),
+    agentSessionId: normalizeOptionalTraceMetadata(row.agent_session_id),
   }
 }
 
@@ -290,6 +301,8 @@ export async function captureHandoff(input: CaptureInput) {
   const now = new Date().toISOString()
   const captureId = `capture_${Date.now()}_${randomUUID().slice(0, 8)}`
   const capturedAt = input.capturedAt ?? now
+  const conversationId = normalizeOptionalTraceMetadata(input.conversationId)
+  const agentSessionId = normalizeOptionalTraceMetadata(input.agentSessionId)
 
   database.exec('BEGIN')
 
@@ -317,8 +330,8 @@ export async function captureHandoff(input: CaptureInput) {
         input.rawResponse,
         capturedAt,
         now,
-        input.conversationId ?? null,
-        input.agentSessionId ?? null,
+        conversationId ?? null,
+        agentSessionId ?? null,
       )
 
     const insertItem = database.prepare(`
@@ -399,8 +412,15 @@ export async function listAttentionItems(options: ListAttentionItemsOptions = {}
 
   if (options.searchQuery) {
     const searchPattern = buildSearchPattern(options.searchQuery)
-    conditions.push('(LOWER(captures.summary) LIKE ? OR LOWER(checklist_items.title) LIKE ?)')
-    parameters.push(searchPattern, searchPattern)
+    conditions.push(`
+      (
+        LOWER(captures.summary) LIKE ?
+        OR LOWER(checklist_items.title) LIKE ?
+        OR LOWER(COALESCE(captures.conversation_id, '')) LIKE ?
+        OR LOWER(COALESCE(captures.agent_session_id, '')) LIKE ?
+      )
+    `)
+    parameters.push(searchPattern, searchPattern, searchPattern, searchPattern)
   }
 
   parameters.push(options.limit ?? 25)
@@ -469,8 +489,15 @@ export async function listRecentCaptures(options: {
 
   if (options.searchQuery) {
     const searchPattern = buildSearchPattern(options.searchQuery)
-    conditions.push('(LOWER(captures.summary) LIKE ? OR LOWER(checklist_items.title) LIKE ?)')
-    parameters.push(searchPattern, searchPattern)
+    conditions.push(`
+      (
+        LOWER(captures.summary) LIKE ?
+        OR LOWER(checklist_items.title) LIKE ?
+        OR LOWER(COALESCE(captures.conversation_id, '')) LIKE ?
+        OR LOWER(COALESCE(captures.agent_session_id, '')) LIKE ?
+      )
+    `)
+    parameters.push(searchPattern, searchPattern, searchPattern, searchPattern)
   }
 
   parameters.push(options.limit ?? 12)
@@ -616,8 +643,15 @@ async function listAllActiveItems(options: {
 
   if (options.searchQuery) {
     const searchPattern = buildSearchPattern(options.searchQuery)
-    conditions.push('(LOWER(captures.summary) LIKE ? OR LOWER(checklist_items.title) LIKE ?)')
-    parameters.push(searchPattern, searchPattern)
+    conditions.push(`
+      (
+        LOWER(captures.summary) LIKE ?
+        OR LOWER(checklist_items.title) LIKE ?
+        OR LOWER(COALESCE(captures.conversation_id, '')) LIKE ?
+        OR LOWER(COALESCE(captures.agent_session_id, '')) LIKE ?
+      )
+    `)
+    parameters.push(searchPattern, searchPattern, searchPattern, searchPattern)
   }
 
   const rows = database

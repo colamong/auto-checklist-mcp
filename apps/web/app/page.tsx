@@ -3,6 +3,7 @@ import {
   type CaptureRecord,
   type CapturedResponse,
   type ChecklistStatus,
+  hasCaptureTraceMetadata,
 } from '@auto-checklist/core'
 import { getCapture, getDashboardSnapshot } from '@auto-checklist/core/server'
 import { updateItemAction } from './actions'
@@ -49,6 +50,26 @@ function formatDate(value: string) {
 function workspaceLabel(workspacePath: string) {
   const segments = workspacePath.split('/').filter(Boolean)
   return segments.at(-1) ?? workspacePath
+}
+
+function compactTraceValue(value: string) {
+  return value.length > 36 ? `${value.slice(0, 18)}...${value.slice(-8)}` : value
+}
+
+function captureTraceSummary(
+  capture: Pick<CaptureRecord, 'conversationId' | 'agentSessionId'>,
+) {
+  const labels = []
+
+  if (capture.conversationId) {
+    labels.push(`conversation ${compactTraceValue(capture.conversationId)}`)
+  }
+
+  if (capture.agentSessionId) {
+    labels.push(`session ${compactTraceValue(capture.agentSessionId)}`)
+  }
+
+  return labels.join(' · ')
 }
 
 function normalize(value: string | string[] | undefined) {
@@ -152,6 +173,8 @@ function captureMatchesFilters(
     const normalizedQuery = filters.query.toLocaleLowerCase()
     const matchesQuery =
       capture.summary.toLocaleLowerCase().includes(normalizedQuery) ||
+      capture.conversationId?.toLocaleLowerCase().includes(normalizedQuery) ||
+      capture.agentSessionId?.toLocaleLowerCase().includes(normalizedQuery) ||
       capture.items.some((item) =>
         item.title.toLocaleLowerCase().includes(normalizedQuery),
       )
@@ -209,6 +232,8 @@ function CaptureLink({
     captureSort?: string
   }
 }) {
+  const traceSummary = captureTraceSummary(capture)
+
   return (
     <Link
       className={`capture-link${active ? ' is-active' : ''}`}
@@ -225,6 +250,7 @@ function CaptureLink({
       <div>
         <strong>{capture.summary}</strong>
         <p>{capture.source}</p>
+        {traceSummary ? <p>{traceSummary}</p> : null}
       </div>
       <span>{workspaceLabel(capture.workspacePath)}</span>
     </Link>
@@ -245,6 +271,8 @@ function CaptureDetail({
     captureSort?: string
   }
 }) {
+  const traceSummary = captureTraceSummary(capture)
+
   return (
     <section className="panel detail-panel">
       <header className="panel-header">
@@ -258,6 +286,32 @@ function CaptureDetail({
           <span>{formatDate(capture.capturedAt)}</span>
         </div>
       </header>
+
+      {hasCaptureTraceMetadata(capture) ? (
+        <div className="raw-card">
+          <div className="raw-header">
+            <strong>Trace metadata</strong>
+            <span>대화 흐름과 agent 실행 세션 추적</span>
+          </div>
+          <div className="trace-grid">
+            {capture.conversationId ? (
+              <div className="trace-card">
+                <strong>Conversation</strong>
+                <code>{capture.conversationId}</code>
+                <p>같은 대화 흐름에서 나온 capture를 다시 찾을 때 사용한다.</p>
+              </div>
+            ) : null}
+            {capture.agentSessionId ? (
+              <div className="trace-card">
+                <strong>Agent session</strong>
+                <code>{capture.agentSessionId}</code>
+                <p>특정 실행 세션이나 tool run과 대응시킬 때 사용한다.</p>
+              </div>
+            ) : null}
+          </div>
+          {traceSummary ? <p className="trace-summary">{traceSummary}</p> : null}
+        </div>
+      ) : null}
 
       <div className="raw-card">
         <div className="raw-header">
@@ -436,7 +490,7 @@ export default async function HomePage({
               <input
                 defaultValue={filters.query ?? ''}
                 name="query"
-                placeholder="summary 또는 item title 검색"
+                placeholder="summary, item title, conversation/session 검색"
               />
             </label>
 

@@ -356,6 +356,39 @@ h3 {
   font-size: 0.9rem;
 }
 
+.trace-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.trace-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.trace-card strong,
+.trace-summary {
+  font-size: 0.92rem;
+}
+
+.trace-card code {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+
+.trace-card p,
+.trace-summary {
+  color: var(--muted);
+  line-height: 1.55;
+}
+
 pre {
   margin: 0;
   white-space: pre-wrap;
@@ -462,6 +495,10 @@ textarea {
   .raw-header,
   .attention-card footer {
     justify-content: flex-start;
+  }
+
+  .trace-grid {
+    grid-template-columns: 1fr;
   }
 
   h1 {

@@ -192,10 +192,34 @@ test('storage info backup and export use AUTO_CHECKLIST_HOME paths', async () =>
   const exportResult = await exportDataSnapshot()
   await fs.access(exportResult.exportPath)
   const exported = JSON.parse(await fs.readFile(exportResult.exportPath, 'utf8')) as {
+    kind: string
     schemaVersion: number
-    counts: { captures: number; checklistItems: number }
+    counts: { captures: number; items: number }
+    captures: Array<{
+      id: string
+      workspacePath: string
+      items: Array<{
+        captureId: string
+        kind: string
+        priority: string
+        userNote: string | null
+      }>
+    }>
+    storageRoot?: string
+    databasePath?: string
+    checklistItems?: unknown
   }
+  assert.equal(exported.kind, 'auto-checklist.export')
   assert.equal(exported.schemaVersion, 1)
   assert.equal(exported.counts.captures, 1)
-  assert.equal(exported.counts.checklistItems, 1)
+  assert.equal(exported.counts.items, 1)
+  assert.equal(exported.storageRoot, undefined)
+  assert.equal(exported.databasePath, undefined)
+  assert.equal(exported.checklistItems, undefined)
+  assert.equal(exported.captures[0]?.workspacePath, '/workspace/a')
+  assert.equal(exported.captures[0]?.items.length, 1)
+  assert.equal(exported.captures[0]?.items[0]?.captureId, exported.captures[0]?.id)
+  assert.equal(exported.captures[0]?.items[0]?.kind, 'needs_human')
+  assert.equal(exported.captures[0]?.items[0]?.priority, 'high')
+  assert.equal(exported.captures[0]?.items[0]?.userNote, null)
 })

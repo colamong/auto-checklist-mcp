@@ -9,6 +9,7 @@ import {
   type CaptureInput,
   type CaptureRecord,
   type CapturedResponse,
+  type ExportSnapshot,
   type ChecklistItem,
   type ChecklistStatus,
   isActiveStatus,
@@ -39,19 +40,6 @@ export interface StorageInfo {
   databasePath: string
   backupDirectory: string
   exportDirectory: string
-}
-
-export interface ExportSnapshot {
-  schemaVersion: 1
-  exportedAt: string
-  storageRoot: string
-  databasePath: string
-  counts: {
-    captures: number
-    checklistItems: number
-  }
-  captures: CaptureRecord[]
-  checklistItems: ChecklistItem[]
 }
 
 function getStorageRoot() {
@@ -255,7 +243,7 @@ export async function exportDataSnapshot(destinationPath?: string) {
     }
   }
 
-  const captures = database
+  const captureRows = database
     .prepare(`
       SELECT *
       FROM captures
@@ -263,7 +251,7 @@ export async function exportDataSnapshot(destinationPath?: string) {
     `)
     .all() as Array<Record<string, unknown>>
 
-  const checklistItems = database
+  const checklistItemRows = database
     .prepare(`
       SELECT *
       FROM checklist_items
@@ -271,17 +259,36 @@ export async function exportDataSnapshot(destinationPath?: string) {
     `)
     .all() as Array<Record<string, unknown>>
 
+  const checklistItems = checklistItemRows.map(mapChecklistItem)
+  const itemsByCaptureId = new Map<string, ChecklistItem[]>()
+
+  for (const item of checklistItems) {
+    const existingItems = itemsByCaptureId.get(item.captureId)
+
+    if (existingItems) {
+      existingItems.push(item)
+    } else {
+      itemsByCaptureId.set(item.captureId, [item])
+    }
+  }
+
+  const captures = captureRows.map((row) => {
+    const capture = mapCaptureRecord(row)
+    return {
+      ...capture,
+      items: itemsByCaptureId.get(capture.id) ?? [],
+    }
+  })
+
   const snapshot: ExportSnapshot = {
+    kind: 'auto-checklist.export',
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
-    storageRoot: info.root,
-    databasePath: info.databasePath,
     counts: {
       captures: captures.length,
-      checklistItems: checklistItems.length,
+      items: checklistItems.length,
     },
-    captures: captures.map(mapCaptureRecord),
-    checklistItems: checklistItems.map(mapChecklistItem),
+    captures,
   }
 
   try {

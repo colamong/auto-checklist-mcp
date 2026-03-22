@@ -102,6 +102,108 @@ Each item must include:
 - update `status` and `userNote` during triage instead of rewriting captured text
 - separate production and test data with different `AUTO_CHECKLIST_HOME` values
 
+## Export Share Format
+
+Use a portable JSON bundle for archive and tool-to-tool handoff. It should be readable without SQLite knowledge and should not expose local storage internals.
+
+### Shape
+
+- top-level `schemaVersion`
+- top-level `kind`: `auto-checklist.export`
+- top-level `exportedAt`
+- top-level `counts`
+- top-level `captures[]`
+
+Each capture preserves:
+
+- `id`
+- `source`
+- `workspacePath`
+- `summary`
+- `rawResponse`
+- `capturedAt`
+- `createdAt`
+- optional `conversationId`
+- optional `agentSessionId`
+- nested `items[]`
+
+Each item preserves:
+
+- `id`
+- `captureId`
+- `title`
+- `details`
+- `kind`
+- `status`
+- `priority`
+- `source`
+- `userNote`
+- `createdAt`
+- `updatedAt`
+
+### Example
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "auto-checklist.export",
+  "exportedAt": "2026-03-22T12:00:00.000Z",
+  "counts": {
+    "captures": 1,
+    "items": 2
+  },
+  "captures": [
+    {
+      "id": "capture_001",
+      "source": "claude-code",
+      "workspacePath": "/Users/minseok/git/auto-checklist",
+      "summary": "직접 확인이 필요한 항목 1건과 후속 고도화 1건",
+      "rawResponse": "전체 답변 원문...",
+      "capturedAt": "2026-03-22T12:00:00.000Z",
+      "createdAt": "2026-03-22T12:00:01.000Z",
+      "conversationId": "conv_123",
+      "agentSessionId": "session_456",
+      "items": [
+        {
+          "id": "item_001",
+          "captureId": "capture_001",
+          "title": "실제 저장 경로 확인",
+          "details": "사용자가 AUTO_CHECKLIST_HOME 위치를 직접 검증해야 한다",
+          "kind": "needs_human",
+          "status": "open",
+          "priority": "high",
+          "source": "claude-code",
+          "userNote": null,
+          "createdAt": "2026-03-22T12:00:01.000Z",
+          "updatedAt": "2026-03-22T12:00:01.000Z"
+        },
+        {
+          "id": "item_002",
+          "captureId": "capture_001",
+          "title": "필터 UI 개선",
+          "details": "workspace 기반 탐색이 더 쉬워지도록 다음 단계에서 다듬는다",
+          "kind": "follow_up",
+          "status": "open",
+          "priority": "medium",
+          "source": "claude-code",
+          "userNote": null,
+          "createdAt": "2026-03-22T12:00:01.000Z",
+          "updatedAt": "2026-03-22T12:00:01.000Z"
+        }
+      ]
+    }
+  ]
+}
+```
+
+### Excluded
+
+- `storageRoot`
+- `databasePath`
+- backup/export file locations
+- SQLite table names
+- SQL row ordering or join details
+
 ## Backup and Debugging
 
 - check `pnpm storage:info` first if you need the active storage layout

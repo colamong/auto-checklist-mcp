@@ -78,6 +78,17 @@ export interface DashboardSnapshot {
   recentCaptures: CaptureRecord[]
 }
 
+export interface ExportSnapshot {
+  kind: 'auto-checklist.export'
+  schemaVersion: 1
+  exportedAt: string
+  counts: {
+    captures: number
+    items: number
+  }
+  captures: CapturedResponse[]
+}
+
 export function isActiveStatus(status: ChecklistStatus) {
   return status !== 'done' && status !== 'dismissed'
 }

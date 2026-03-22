@@ -145,6 +145,47 @@ If `AUTO_CHECKLIST_HOME` is not set, the default location is:
 
 Both commands accept `--output <path>` if you want to place the result somewhere else.
 
+### Export Format
+
+`pnpm storage:export` writes a portable JSON bundle for archive or handoff to another tool.
+
+Top-level fields:
+
+- `schemaVersion`: current format version, starting at `1`
+- `kind`: `auto-checklist.export`
+- `exportedAt`
+- `counts`
+- `captures`
+
+Each capture preserves:
+
+- `id`
+- `source`
+- `workspacePath`
+- `summary`
+- `rawResponse`
+- `capturedAt`
+- `createdAt`
+- optional `conversationId`
+- optional `agentSessionId`
+- nested `items`
+
+Each item preserves:
+
+- `id`
+- `captureId`
+- `title`
+- `details`
+- `kind`
+- `status`
+- `priority`
+- `source`
+- `userNote`
+- `createdAt`
+- `updatedAt`
+
+The export file intentionally does not include `storageRoot`, `databasePath`, SQLite table names, or backup/export file paths.
+
 ### Fallback Manual Flow
 
 If you need the raw database file itself, stop the local server and copy it to another local path.

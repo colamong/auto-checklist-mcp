@@ -94,6 +94,37 @@ function buildHref(
   return search ? `/?${search}` : '/'
 }
 
+function captureMatchesFilters(
+  capture: CapturedResponse,
+  filters: {
+    workspacePath?: string
+    source?: string
+    status: AttentionStatusFilter
+  },
+) {
+  if (filters.workspacePath && capture.workspacePath !== filters.workspacePath) {
+    return false
+  }
+
+  if (filters.source && capture.source !== filters.source) {
+    return false
+  }
+
+  if (filters.status === 'active') {
+    return capture.items.some(
+      (item) =>
+        item.kind === 'needs_human' &&
+        (item.status === 'open' ||
+          item.status === 'in_progress' ||
+          item.status === 'blocked'),
+    )
+  }
+
+  return capture.items.some(
+    (item) => item.kind === 'needs_human' && item.status === filters.status,
+  )
+}
+
 function FilterChip({
   label,
   value,
@@ -237,19 +268,36 @@ export default async function HomePage({
     status: normalizeAttentionStatus(params?.status),
   }
   const dashboard = await getDashboardSnapshot(filters)
-  const selectedCaptureId = normalize(params?.captureId) ?? dashboard.recentCaptures[0]?.id
+  const requestedCaptureId = normalize(params?.captureId)
 
   let selectedCapture: CapturedResponse | null = null
 
-  if (selectedCaptureId) {
+  if (requestedCaptureId) {
     try {
-      selectedCapture = await getCapture(selectedCaptureId)
+      const requestedCapture = await getCapture(requestedCaptureId)
+
+      if (captureMatchesFilters(requestedCapture, filters)) {
+        selectedCapture = requestedCapture
+      } else if (dashboard.attentionItems[0]) {
+        try {
+          selectedCapture = await getCapture(dashboard.attentionItems[0].captureId)
+        } catch {
+          selectedCapture = null
+        }
+      }
+    } catch {
+      selectedCapture = null
+    }
+  } else if (dashboard.attentionItems[0]) {
+    try {
+      selectedCapture = await getCapture(dashboard.attentionItems[0].captureId)
     } catch {
       selectedCapture = null
     }
   }
 
   const hasFilters = Boolean(filters.workspacePath || filters.source || filters.status !== 'active')
+  const activeCaptureId = selectedCapture?.id ?? null
 
   return (
     <main className="dashboard-shell">
@@ -289,7 +337,7 @@ export default async function HomePage({
             <input
               name="captureId"
               type="hidden"
-              value={selectedCaptureId ?? ''}
+              value={activeCaptureId ?? ''}
             />
             <label className="field">
               <span>Workspace</span>
@@ -415,7 +463,7 @@ export default async function HomePage({
           <div className="capture-list">
             {dashboard.recentCaptures.map((capture) => (
               <CaptureLink
-                active={capture.id === selectedCaptureId}
+                active={capture.id === activeCaptureId}
                 capture={capture}
                 filters={filters}
                 key={capture.id}

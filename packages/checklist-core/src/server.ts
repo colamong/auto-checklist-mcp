@@ -282,11 +282,25 @@ export async function listAttentionItems(options: ListAttentionItemsOptions = {}
   return rows.map(mapAttentionItem)
 }
 
-export async function listRecentCaptures(limit = 12, workspacePath?: string) {
+export async function listRecentCaptures(
+  limit = 12,
+  workspacePath?: string,
+  source?: string,
+) {
   const database = getDatabase()
   let rows: Array<Record<string, unknown>>
 
-  if (workspacePath) {
+  if (workspacePath && source) {
+    rows = database
+      .prepare(`
+        SELECT *
+        FROM captures
+        WHERE workspace_path = ? AND source = ?
+        ORDER BY captured_at DESC
+        LIMIT ?
+      `)
+      .all(workspacePath, source, limit) as Array<Record<string, unknown>>
+  } else if (workspacePath) {
     rows = database
       .prepare(`
         SELECT *
@@ -296,6 +310,16 @@ export async function listRecentCaptures(limit = 12, workspacePath?: string) {
         LIMIT ?
       `)
       .all(workspacePath, limit) as Array<Record<string, unknown>>
+  } else if (source) {
+    rows = database
+      .prepare(`
+        SELECT *
+        FROM captures
+        WHERE source = ?
+        ORDER BY captured_at DESC
+        LIMIT ?
+      `)
+      .all(source, limit) as Array<Record<string, unknown>>
   } else {
     rows = database
       .prepare(`
@@ -385,6 +409,7 @@ export async function getDashboardSnapshot(
   const recentCaptures = await listRecentCaptures(
     options.limit ?? 12,
     options.workspacePath,
+    options.source,
   )
   const allActiveItems = await listAllActiveItems({
     workspacePath: options.workspacePath,

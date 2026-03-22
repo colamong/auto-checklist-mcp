@@ -1,6 +1,6 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { mkdir } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -29,12 +29,48 @@ interface DashboardSnapshotOptions {
   limit?: number
 }
 
+export interface StorageInfo {
+  root: string
+  databasePath: string
+  backupDirectory: string
+  exportDirectory: string
+}
+
+export interface ExportSnapshot {
+  schemaVersion: 1
+  exportedAt: string
+  storageRoot: string
+  databasePath: string
+  counts: {
+    captures: number
+    checklistItems: number
+  }
+  captures: CaptureRecord[]
+  checklistItems: ChecklistItem[]
+}
+
 function getStorageRoot() {
   return process.env.AUTO_CHECKLIST_HOME ?? path.join(os.homedir(), '.auto-checklist')
 }
 
 function getDatabasePath() {
   return path.join(getStorageRoot(), 'auto-checklist.db')
+}
+
+function getBackupDirectory() {
+  return path.join(getStorageRoot(), 'backups')
+}
+
+function getExportDirectory() {
+  return path.join(getStorageRoot(), 'exports')
+}
+
+function getTimestampSlug() {
+  return new Date().toISOString().replace(/[:.]/g, '-')
+}
+
+function quoteSqlLiteral(value: string) {
+  return `'${value.replace(/'/g, "''")}'`
 }
 
 function ensureStorageRoot() {
@@ -129,13 +165,114 @@ function mapAttentionItem(row: Record<string, unknown>): AttentionItem {
 }
 
 export async function ensureStorageReady() {
-  const root = getStorageRoot()
+  const { root } = getStorageInfo()
   await mkdir(root, { recursive: true })
   const database = getDatabase()
   database.close()
   return {
     root,
     databasePath: getDatabasePath(),
+  }
+}
+
+export function getStorageInfo(): StorageInfo {
+  return {
+    root: getStorageRoot(),
+    databasePath: getDatabasePath(),
+    backupDirectory: getBackupDirectory(),
+    exportDirectory: getExportDirectory(),
+  }
+}
+
+export async function createDatabaseBackup(destinationPath?: string) {
+  const info = getStorageInfo()
+  const database = getDatabase()
+  const resolvedDestination = path.resolve(
+    destinationPath ??
+      path.join(info.backupDirectory, `auto-checklist-backup-${getTimestampSlug()}.sqlite`),
+  )
+
+  await mkdir(path.dirname(resolvedDestination), { recursive: true })
+
+  try {
+    await fs.promises.access(resolvedDestination)
+    throw new Error(`Backup destination already exists: ${resolvedDestination}`)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      database.close()
+      throw error
+    }
+  }
+
+  try {
+    database.exec(`VACUUM INTO ${quoteSqlLiteral(resolvedDestination)}`)
+    return {
+      ...info,
+      backupPath: resolvedDestination,
+    }
+  } finally {
+    database.close()
+  }
+}
+
+export async function exportDataSnapshot(destinationPath?: string) {
+  const info = getStorageInfo()
+  const database = getDatabase()
+  const resolvedDestination = path.resolve(
+    destinationPath ??
+      path.join(info.exportDirectory, `auto-checklist-export-${getTimestampSlug()}.json`),
+  )
+
+  await mkdir(path.dirname(resolvedDestination), { recursive: true })
+
+  try {
+    await fs.promises.access(resolvedDestination)
+    throw new Error(`Export destination already exists: ${resolvedDestination}`)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      database.close()
+      throw error
+    }
+  }
+
+  const captures = database
+    .prepare(`
+      SELECT *
+      FROM captures
+      ORDER BY captured_at DESC
+    `)
+    .all() as Array<Record<string, unknown>>
+
+  const checklistItems = database
+    .prepare(`
+      SELECT *
+      FROM checklist_items
+      ORDER BY created_at ASC
+    `)
+    .all() as Array<Record<string, unknown>>
+
+  const snapshot: ExportSnapshot = {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    storageRoot: info.root,
+    databasePath: info.databasePath,
+    counts: {
+      captures: captures.length,
+      checklistItems: checklistItems.length,
+    },
+    captures: captures.map(mapCaptureRecord),
+    checklistItems: checklistItems.map(mapChecklistItem),
+  }
+
+  try {
+    await fs.promises.writeFile(resolvedDestination, JSON.stringify(snapshot, null, 2))
+    return {
+      ...info,
+      exportPath: resolvedDestination,
+      snapshot,
+    }
+  } finally {
+    database.close()
   }
 }
 
@@ -231,9 +368,7 @@ export async function captureHandoff(input: CaptureInput) {
 
 export async function listAttentionItems(options: ListAttentionItemsOptions = {}) {
   const database = getDatabase()
-  const conditions = [
-    `checklist_items.kind = 'needs_human'`,
-  ]
+  const conditions = [`checklist_items.kind = 'needs_human'`]
   const parameters: Array<string | number> = []
 
   if (options.status && options.status !== 'active') {
@@ -282,11 +417,7 @@ export async function listAttentionItems(options: ListAttentionItemsOptions = {}
   return rows.map(mapAttentionItem)
 }
 
-export async function listRecentCaptures(
-  limit = 12,
-  workspacePath?: string,
-  source?: string,
-) {
+export async function listRecentCaptures(limit = 12, workspacePath?: string, source?: string) {
   const database = getDatabase()
   let rows: Array<Record<string, unknown>>
 
@@ -338,9 +469,9 @@ export async function listRecentCaptures(
 
 export async function getCapture(captureId: string): Promise<CapturedResponse> {
   const database = getDatabase()
-  const captureRow = database
-    .prepare('SELECT * FROM captures WHERE id = ?')
-    .get(captureId) as Record<string, unknown> | undefined
+  const captureRow = database.prepare('SELECT * FROM captures WHERE id = ?').get(captureId) as
+    | Record<string, unknown>
+    | undefined
 
   if (!captureRow) {
     database.close()
@@ -397,9 +528,7 @@ export async function updateItemStatus(input: {
   return mapChecklistItem(updated)
 }
 
-export async function getDashboardSnapshot(
-  options: DashboardSnapshotOptions = {},
-) {
+export async function getDashboardSnapshot(options: DashboardSnapshotOptions = {}) {
   const attentionItems = await listAttentionItems({
     workspacePath: options.workspacePath,
     source: options.source,
@@ -461,6 +590,36 @@ async function listAllActiveItems(options: {
       WHERE ${conditions.join(' AND ')}
     `)
     .all(...parameters) as Array<Record<string, unknown>>
+
+  database.close()
+
+  return rows.map(mapChecklistItem)
+}
+
+export async function listAllCaptures() {
+  const database = getDatabase()
+  const rows = database
+    .prepare(`
+      SELECT *
+      FROM captures
+      ORDER BY captured_at DESC
+    `)
+    .all() as Array<Record<string, unknown>>
+
+  database.close()
+
+  return rows.map(mapCaptureRecord)
+}
+
+export async function listAllChecklistItems() {
+  const database = getDatabase()
+  const rows = database
+    .prepare(`
+      SELECT *
+      FROM checklist_items
+      ORDER BY created_at ASC
+    `)
+    .all() as Array<Record<string, unknown>>
 
   database.close()
 

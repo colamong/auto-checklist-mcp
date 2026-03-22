@@ -3,32 +3,138 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { captureResponse, listChecklistItems, updateChecklistItem } from './storage.js'
+import {
+  captureHandoff,
+  createDatabaseBackup,
+  exportDataSnapshot,
+  getCapture,
+  getStorageInfo,
+  listAttentionItems,
+  updateItemStatus,
+} from './storage.js'
 
-test('capture and update checklist items in local storage', async () => {
+test('capture handoff persists SQLite records and keeps raw response immutable', async () => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'auto-checklist-'))
   process.env.AUTO_CHECKLIST_HOME = tempRoot
 
-  const capture = await captureResponse({
+  const capture = await captureHandoff({
     source: 'codex',
+    workspacePath: '/Users/minseok/git/auto-checklist',
     summary: 'summary',
     rawResponse: 'full text',
-    items: [{ title: 'Verify env', details: 'Check the storage path' }],
+    items: [
+      {
+        title: 'Verify env',
+        details: 'Check the storage path',
+        kind: 'needs_human',
+        priority: 'high',
+      },
+      {
+        title: 'Refine dashboard copy',
+        details: 'Later improvement',
+        kind: 'follow_up',
+        priority: 'medium',
+      },
+    ],
   })
 
-  assert.equal(capture.response.items.length, 1)
+  assert.equal(capture.capture.items.length, 2)
 
-  const openItems = await listChecklistItems('open')
+  const openItems = await listAttentionItems()
   assert.equal(openItems.length, 1)
+  assert.equal(openItems[0].captureId, capture.capture.id)
 
-  const updated = await updateChecklistItem(openItems[0].id, 'done', 'completed manually')
+  const updated = await updateItemStatus({
+    itemId: openItems[0].id,
+    status: 'done',
+    userNote: 'completed manually',
+  })
   assert.equal(updated.status, 'done')
-  assert.equal(openItems[0].responseId, capture.response.id)
+  assert.equal(updated.userNote, 'completed manually')
 
-  const checklistPath = path.join(tempRoot, 'checklist-items.json')
-  const snapshot = JSON.parse(await fs.readFile(checklistPath, 'utf8')) as {
-    items: Array<{ status: string }>
+  const storedCapture = await getCapture(capture.capture.id)
+  assert.equal(storedCapture.rawResponse, 'full text')
+  assert.equal(storedCapture.items.length, 2)
+  assert.equal(storedCapture.items.find((item) => item.id === updated.id)?.status, 'done')
+
+  await fs.access(path.join(tempRoot, 'auto-checklist.db'))
+})
+
+test('attention list respects workspace filtering', async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'auto-checklist-'))
+  process.env.AUTO_CHECKLIST_HOME = tempRoot
+
+  await captureHandoff({
+    source: 'codex',
+    workspacePath: '/workspace/a',
+    summary: 'first',
+    rawResponse: 'response a',
+    items: [
+      {
+        title: 'Review migration',
+        details: 'Human verification required',
+        kind: 'needs_human',
+        priority: 'critical',
+      },
+    ],
+  })
+
+  await captureHandoff({
+    source: 'claude-code',
+    workspacePath: '/workspace/b',
+    summary: 'second',
+    rawResponse: 'response b',
+    items: [
+      {
+        title: 'Future refactor',
+        details: 'Can wait',
+        kind: 'follow_up',
+        priority: 'low',
+      },
+    ],
+  })
+
+  const filtered = await listAttentionItems({ workspacePath: '/workspace/a' })
+  assert.equal(filtered.length, 1)
+  assert.equal(filtered[0].workspacePath, '/workspace/a')
+})
+
+test('storage info backup and export use AUTO_CHECKLIST_HOME paths', async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'auto-checklist-'))
+  process.env.AUTO_CHECKLIST_HOME = tempRoot
+
+  await captureHandoff({
+    source: 'codex',
+    workspacePath: '/workspace/a',
+    summary: 'backup candidate',
+    rawResponse: 'response',
+    items: [
+      {
+        title: 'Keep history',
+        details: 'Need a local backup path',
+        kind: 'needs_human',
+        priority: 'high',
+      },
+    ],
+  })
+
+  const info = getStorageInfo()
+  assert.equal(info.root, tempRoot)
+  assert.equal(info.databasePath, path.join(tempRoot, 'auto-checklist.db'))
+  assert.equal(info.backupDirectory, path.join(tempRoot, 'backups'))
+  assert.equal(info.exportDirectory, path.join(tempRoot, 'exports'))
+
+  const backupResult = await createDatabaseBackup()
+  await fs.access(backupResult.backupPath)
+  assert.equal(backupResult.root, tempRoot)
+
+  const exportResult = await exportDataSnapshot()
+  await fs.access(exportResult.exportPath)
+  const exported = JSON.parse(await fs.readFile(exportResult.exportPath, 'utf8')) as {
+    schemaVersion: number
+    counts: { captures: number; checklistItems: number }
   }
-
-  assert.equal(snapshot.items[0].status, 'done')
+  assert.equal(exported.schemaVersion, 1)
+  assert.equal(exported.counts.captures, 1)
+  assert.equal(exported.counts.checklistItems, 1)
 })

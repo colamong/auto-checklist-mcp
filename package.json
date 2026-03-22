@@ -14,6 +14,10 @@
     "check": "biome check .",
     "typecheck": "turbo typecheck",
     "test": "turbo test",
+    "storage": "node --import tsx scripts/storage.mjs",
+    "storage:info": "node --import tsx scripts/storage.mjs info",
+    "storage:backup": "node --import tsx scripts/storage.mjs backup",
+    "storage:export": "node --import tsx scripts/storage.mjs export",
     "task:new": "node scripts/new-task.mjs"
   },
   "devDependencies": {

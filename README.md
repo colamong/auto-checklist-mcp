@@ -110,6 +110,43 @@ Operational guidance:
 - edit only item status and `userNote`
 - back up the SQLite file if the handoff history matters
 
+## Backup And Export
+
+The local source of truth is the SQLite database file at:
+
+`$AUTO_CHECKLIST_HOME/auto-checklist.db`
+
+If `AUTO_CHECKLIST_HOME` is not set, the default location is:
+
+`~/.auto-checklist/auto-checklist.db`
+
+### Backup
+
+The safest backup flow is to stop the local server, then copy the database file to another local path.
+
+```bash
+export AUTO_CHECKLIST_HOME="${AUTO_CHECKLIST_HOME:-$HOME/.auto-checklist}"
+mkdir -p "$HOME/Backups/auto-checklist"
+cp "$AUTO_CHECKLIST_HOME/auto-checklist.db" \
+  "$HOME/Backups/auto-checklist/auto-checklist-$(date +%Y-%m-%d-%H%M%S).db"
+```
+
+### Export
+
+If you need a portable local export, use SQLite's dump output against the same database file.
+
+```bash
+export AUTO_CHECKLIST_HOME="${AUTO_CHECKLIST_HOME:-$HOME/.auto-checklist}"
+sqlite3 "$AUTO_CHECKLIST_HOME/auto-checklist.db" .dump \
+  > "$HOME/Backups/auto-checklist/auto-checklist-$(date +%Y-%m-%d-%H%M%S).sql"
+```
+
+### Notes
+
+- both flows respect `AUTO_CHECKLIST_HOME`
+- neither flow uploads data anywhere
+- if `sqlite3` is not installed, use the backup flow and add a local dump tool later
+
 ## Working Rules
 
 - create or update a task file in `docs/tasks/` before substantial work

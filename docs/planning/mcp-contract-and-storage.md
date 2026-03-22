@@ -105,5 +105,10 @@ Each item must include:
 ## Backup and Debugging
 
 - back up the SQLite file if capture history matters
+- backup source of truth: `$AUTO_CHECKLIST_HOME/auto-checklist.db`
+- default backup source of truth when unset: `~/.auto-checklist/auto-checklist.db`
+- safest manual backup: stop the local server and copy the SQLite file to another local path
+- portable export option: use `sqlite3 "$AUTO_CHECKLIST_HOME/auto-checklist.db" .dump` to write a local SQL dump
+- backup and export are local-only operations; they do not change the MCP contract or storage schema
 - if data looks wrong, verify `AUTO_CHECKLIST_HOME` first before debugging the UI
 - test runs should point at a temp directory, not the real operator database

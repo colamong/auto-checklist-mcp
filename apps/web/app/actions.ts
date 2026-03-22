@@ -23,7 +23,9 @@ export async function updateItemAction(formData: FormData) {
   const attentionSort = formData.get('attentionSort')
   const captureSort = formData.get('captureSort')
   const status = formData.get('status')
+  const quickStatus = formData.get('quickStatus')
   const userNote = formData.get('userNote')
+  const resolvedStatus = quickStatus ?? status
 
   if (typeof itemId !== 'string' || itemId.length === 0) {
     throw new Error('Missing itemId')
@@ -34,15 +36,15 @@ export async function updateItemAction(formData: FormData) {
   }
 
   if (
-    typeof status !== 'string' ||
-    !allowedStatuses.includes(status as ChecklistStatus)
+    typeof resolvedStatus !== 'string' ||
+    !allowedStatuses.includes(resolvedStatus as ChecklistStatus)
   ) {
     throw new Error('Invalid status')
   }
 
   await updateItemStatus({
     itemId,
-    status: status as ChecklistStatus,
+    status: resolvedStatus as ChecklistStatus,
     userNote: typeof userNote === 'string' ? userNote : undefined,
   })
 

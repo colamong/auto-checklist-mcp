@@ -10,6 +10,14 @@ This note is the short operating contract for coding agents and human operators.
 
 Use `capture_handoff` when an agent finishes work and needs to preserve follow-up items for a human.
 
+### Read path
+
+Use:
+
+- `list_recent_captures` to rediscover recent captures without a remembered `captureId`
+- `list_attention_items` to read outstanding human-attention items
+- `get_capture` to fetch the full raw response once the target capture is known
+
 Required fields:
 
 - `source`
@@ -218,3 +226,33 @@ Each item preserves:
 - backup and export are local-only operations; they do not change the MCP contract or storage schema
 - if data looks wrong, verify `AUTO_CHECKLIST_HOME` first before debugging the UI or the CLI output
 - test runs should point at a temp directory, not the real operator database
+
+## Test Data Cleanup
+
+Recommended cleanup model:
+
+- use a temp `AUTO_CHECKLIST_HOME` for validation runs whenever possible
+- treat the default `~/.auto-checklist` path as real operator data once the service is in use
+
+If a test run used a temp storage root such as `/tmp/auto-checklist-live`, remove the whole directory after you are done:
+
+```bash
+rm -rf /tmp/auto-checklist-live
+```
+
+If a test run accidentally wrote into the real default storage root:
+
+1. inspect the active location with `pnpm storage:info`
+2. create a backup first with `pnpm storage:backup`
+3. either keep the capture as valid audit history, or remove it manually from SQLite only if you are certain it is disposable test data
+
+Do not delete the real storage root casually once the service is carrying meaningful handoff history.
+
+## Dogfooding Flow
+
+Recommended local validation loop:
+
+1. set a temp storage root with `AUTO_CHECKLIST_HOME`
+2. run `pnpm dogfood:describe` to inspect the built-in realistic fixtures
+3. run `pnpm dogfood` to seed repeatable local captures
+4. use `list_recent_captures`, `list_attention_items`, `get_capture`, and the local dashboard to validate the review loop

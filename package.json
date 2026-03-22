@@ -18,6 +18,9 @@
     "storage:info": "node --import tsx scripts/storage.mjs info",
     "storage:backup": "node --import tsx scripts/storage.mjs backup",
     "storage:export": "node --import tsx scripts/storage.mjs export",
+    "dogfood": "node --import tsx scripts/dogfood-handoffs.mjs seed",
+    "dogfood:handoffs": "node --import tsx scripts/dogfood-handoffs.mjs seed",
+    "dogfood:describe": "node --import tsx scripts/dogfood-handoffs.mjs describe",
     "task:new": "node scripts/new-task.mjs"
   },
   "devDependencies": {

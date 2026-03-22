@@ -23,5 +23,5 @@ We need a solid initial repository structure for a local-first MCP service that 
 
 ## Notes
 
-- keep the current implementation minimal and file-based
+- original bootstrap assumption was file-based storage; this was later superseded by local SQLite storage
 - revisit HTTP transport only after the local flow is working

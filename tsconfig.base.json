@@ -15,7 +15,8 @@
     "baseUrl": ".",
     "paths": {
       "@auto-checklist/core": ["packages/checklist-core/src/index.ts"],
-      "@auto-checklist/core/*": ["packages/checklist-core/src/*"]
+      "@auto-checklist/core/*": ["packages/checklist-core/src/*"],
+      "@auto-checklist/core/server": ["packages/checklist-core/src/server.ts"]
     }
   }
 }

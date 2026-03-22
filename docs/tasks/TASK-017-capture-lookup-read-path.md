@@ -1,6 +1,6 @@
 # Ticket: capture lookup read path
 
-- `Status`: open
+- `Status`: done
 - `Owner`: coding-agent
 - `Priority`: P1
 - `Created`: 2026-03-22
@@ -34,3 +34,4 @@ TASK-012 showed that `get_capture` works once a `captureId` is known, but the MC
 ## Updates
 
 - 2026-03-22: Created from TASK-012 after end-to-end dogfooding exposed capture rediscovery friction.
+- 2026-03-22: Added `list_recent_captures` and `checklist://captures/recent` so operators can rediscover captures without a remembered `captureId`.

@@ -1,61 +1,112 @@
 # auto-checklist
 
-Local-first MCP service template for capturing agent handoff items.
+Local-first MCP tool for saving coding-agent handoffs so a human does not miss follow-up work.
 
-The clarified product direction is:
+## Purpose
 
-- coding agents leave structured checklist items for a human
-- the system stores the full answer text, a short summary, and follow-up items together
-- data stays on the user's machine by default
-- a lightweight local UI can exist for review, but it is not the core product
+`auto-checklist` stores one finished agent response as a single local capture:
 
-## Workspace
+- the full raw response text
+- a short summary
+- checklist items that still need human action
+- follow-up items that can wait for later
 
-- `apps/mcp-server`: local MCP server for capture and retrieval
-- `apps/web`: optional local viewer for checklist review
-- `packages/checklist-core`: shared types and checklist helpers
-- `docs`: second brain for planning, ADRs, tickets, logs, and troubleshooting
-- `scripts`: small repo automation
+The product is meant for workflows like Codex or Claude Code where the agent finishes a task, leaves loose ends, and the human needs a reliable local queue to review later.
 
-## Getting Started
+## What It Includes
+
+- `apps/mcp-server`
+  - local MCP server for capture, lookup, and status updates
+- `apps/web`
+  - local review UI for triage, notes, filters, ordering, theme, and language preferences
+- `packages/checklist-core`
+  - shared storage, types, and SQLite-backed logic
+- `scripts`
+  - dogfooding, backup, export, and small repo helpers
+- `docs`
+  - planning, tasks, worklog, and operating notes
+
+## Core Flow
+
+1. An agent calls `capture_handoff`
+2. The full response and checklist items are saved into local SQLite
+3. The user opens the local dashboard
+4. The user reviews the attention queue, updates status, and leaves notes
+5. The user can rediscover old captures later through recent captures or MCP read tools
+
+## Local Setup
 
 1. `corepack enable`
 2. `corepack prepare pnpm@latest --activate`
 3. `pnpm install`
 4. optionally set `AUTO_CHECKLIST_HOME=/custom/path`
-5. `pnpm dev:mcp`
-6. optionally `pnpm dev:web`
+
+Run the local MCP server:
+
+```bash
+pnpm dev:mcp
+```
+
+Run the local dashboard:
+
+```bash
+pnpm dev:web
+```
+
+Run both in parallel:
+
+```bash
+pnpm dev
+```
+
+## Local Storage
+
+- default root: `~/.auto-checklist`
+- override with: `AUTO_CHECKLIST_HOME=/custom/path`
+- database path: `$AUTO_CHECKLIST_HOME/auto-checklist.db`
+- storage engine: SQLite
+
+Recommended practice:
+
+- use a temp root for testing
+- use a separate root for real daily usage
+- keep `rawResponse` immutable
+- only edit item `status` and `userNote`
 
 ## MCP Tools
 
-- `capture_handoff`: store one agent response plus follow-up items
-- `list_attention_items`: read open items that still need human attention
-- `get_capture`: read the full stored capture by id
-- `update_item_status`: change an item status and save a human note
+- `capture_handoff`
+  - store one agent response and its checklist items
+- `list_recent_captures`
+  - rediscover captures without already knowing `captureId`
+- `list_attention_items`
+  - read open human-action items
+- `get_capture`
+  - fetch the full stored capture
+- `update_item_status`
+  - update one item status and optional human note
 
-## Capture Payload
-
-The copy-paste `capture_handoff` payload is:
+## `capture_handoff` Payload
 
 ```json
 {
   "source": "codex",
   "workspacePath": "/Users/minseok/git/auto-checklist",
-  "summary": "사람 확인이 필요한 후속 작업 2건",
-  "rawResponse": "전체 답변 원문...",
+  "summary": "Two follow-up items still need human review.",
+  "rawResponse": "Full agent response text...",
   "capturedAt": "2026-03-22T12:00:00.000Z",
   "conversationId": "conv_123",
   "agentSessionId": "session_456",
   "items": [
     {
-      "title": "환경 변수 확인",
-      "details": "실제 배포 전에 사람이 직접 확인",
+      "title": "Check environment variables before release",
+      "details": "A human should verify the final production values.",
       "kind": "needs_human",
       "priority": "high"
     },
     {
-      "title": "대시보드 문구 다듬기",
-      "details": "다음 고도화 작업으로 미뤄도 된다",
+      "title": "Refine dashboard copy later",
+      "details": "This can wait for a follow-up iteration.",
       "kind": "follow_up",
       "priority": "medium"
     }
@@ -70,7 +121,13 @@ Required fields:
 - `summary`
 - `rawResponse`
 - `items`
-- each item must include `title`, `details`, `kind`, and `priority`
+
+Each item must include:
+
+- `title`
+- `details`
+- `kind`
+- `priority`
 
 Optional fields:
 
@@ -80,141 +137,121 @@ Optional fields:
 
 Rules:
 
-- `rawResponse` is the immutable full answer text
-- `workspacePath` acts as the project/workspace identifier
-- `items.kind` must be either `needs_human` or `follow_up`
-- use at least one item per capture
-- keep multiple follow-up items from the same finished answer in one capture
-- create a new capture only when the agent has produced a different finished answer or a separate session handoff
-- do not add extra payload fields
+- `kind` must be `needs_human` or `follow_up`
+- `items` must contain at least one item
+- `workspacePath` acts as the project identifier
+- `rawResponse` should be stored verbatim
 
-Common mistakes:
+## Dashboard Usage
 
-- omitting `workspacePath`
-- using `needsHumanAction` instead of `kind`
-- leaving out `priority`
-- sending an empty `items` array
-- rewriting `rawResponse` instead of storing it verbatim
+The web UI is triage-first:
 
-## Local Storage
+- top utility bar
+  - search
+  - status filter
+  - advanced filters
+  - theme/settings
+- left queue
+  - attention items that still need a human
+  - queue order control in the queue header
+- right detail
+  - selected capture
+  - quick status actions
+  - note editing
+  - raw response and trace metadata
+- lower secondary section
+  - recent captures
 
-- default storage root: `~/.auto-checklist`
-- override with `AUTO_CHECKLIST_HOME=/custom/path`
-- current storage engine: SQLite
-- database file: `$AUTO_CHECKLIST_HOME/auto-checklist.db`
-- use separate paths for real data and test data
+Preferences supported in the dashboard:
 
-Operational guidance:
+- theme
+  - light
+  - dark
+  - system
+- accent color
+- font size
+- language
 
-- keep `rawResponse` unchanged after capture
-- edit only item status and `userNote`
-- back up the SQLite file if the handoff history matters
+Language behavior:
+
+- default: browser language when supported
+- fallback: English
+- user override: saved locally in cookies
+
+Supported languages:
+
+- English
+- Korean
+- Japanese
+- Simplified Chinese
+- German
+- French
+
+## Dogfooding And Validation
+
+See the built-in fixture descriptions:
+
+```bash
+pnpm dogfood:describe
+```
+
+Seed realistic local captures into a temp root:
+
+```bash
+AUTO_CHECKLIST_HOME=/tmp/auto-checklist-demo pnpm dogfood
+```
+
+Then validate with:
+
+- `list_recent_captures`
+- `list_attention_items`
+- `get_capture`
+- the local dashboard
 
 ## Backup And Export
 
-Use the CLI first:
-
-1. `pnpm storage:info` to inspect the real storage root and database path
-2. `pnpm storage:backup` to create a local SQLite backup
-3. `pnpm storage:export` to create a local JSON snapshot
-
-The local source of truth is still the SQLite database file at:
-
-`$AUTO_CHECKLIST_HOME/auto-checklist.db`
-
-If `AUTO_CHECKLIST_HOME` is not set, the default location is:
-
-`~/.auto-checklist/auto-checklist.db`
-
-### Recommended CLI Flow
-
-`pnpm storage:info` prints the active storage layout, including:
-
-- `root`
-- `databasePath`
-- `backupDirectory`
-- `exportDirectory`
-
-`pnpm storage:backup` writes a `.sqlite` backup under:
-
-`$AUTO_CHECKLIST_HOME/backups/auto-checklist-backup-<timestamp>.sqlite`
-
-`pnpm storage:export` writes a JSON snapshot under:
-
-`$AUTO_CHECKLIST_HOME/exports/auto-checklist-export-<timestamp>.json`
-
-Both commands accept `--output <path>` if you want to place the result somewhere else.
-
-### Export Format
-
-`pnpm storage:export` writes a portable JSON bundle for archive or handoff to another tool.
-
-Top-level fields:
-
-- `schemaVersion`: current format version, starting at `1`
-- `kind`: `auto-checklist.export`
-- `exportedAt`
-- `counts`
-- `captures`
-
-Each capture preserves:
-
-- `id`
-- `source`
-- `workspacePath`
-- `summary`
-- `rawResponse`
-- `capturedAt`
-- `createdAt`
-- optional `conversationId`
-- optional `agentSessionId`
-- nested `items`
-
-Each item preserves:
-
-- `id`
-- `captureId`
-- `title`
-- `details`
-- `kind`
-- `status`
-- `priority`
-- `source`
-- `userNote`
-- `createdAt`
-- `updatedAt`
-
-The export file intentionally does not include `storageRoot`, `databasePath`, SQLite table names, or backup/export file paths.
-
-### Fallback Manual Flow
-
-If you need the raw database file itself, stop the local server and copy it to another local path.
+Inspect the active storage root:
 
 ```bash
-export AUTO_CHECKLIST_HOME="${AUTO_CHECKLIST_HOME:-$HOME/.auto-checklist}"
-mkdir -p "$HOME/Backups/auto-checklist"
-cp "$AUTO_CHECKLIST_HOME/auto-checklist.db" \
-  "$HOME/Backups/auto-checklist/auto-checklist-$(date +%Y-%m-%d-%H%M%S).db"
+pnpm storage:info
 ```
 
-If you need a SQL dump instead of the CLI JSON export, use SQLite directly.
+Create a SQLite backup:
 
 ```bash
-export AUTO_CHECKLIST_HOME="${AUTO_CHECKLIST_HOME:-$HOME/.auto-checklist}"
-sqlite3 "$AUTO_CHECKLIST_HOME/auto-checklist.db" .dump \
-  > "$HOME/Backups/auto-checklist/auto-checklist-$(date +%Y-%m-%d-%H%M%S).sql"
+pnpm storage:backup
 ```
 
-### Notes
+Create a JSON export:
 
-- all paths respect `AUTO_CHECKLIST_HOME`
-- neither the CLI flow nor the manual fallback uploads data anywhere
-- if `sqlite3` is not installed, prefer `pnpm storage:export` or the backup flow
+```bash
+pnpm storage:export
+```
 
-## Working Rules
+Outputs go under:
 
-- create or update a task file in `docs/tasks/` before substantial work
-- update planning files when scope changes
-- record architectural pivots in `docs/adr/`
-- record repeatable failures in `docs/troubleshooting.md`
-- commit in task-sized increments
+- `$AUTO_CHECKLIST_HOME/backups`
+- `$AUTO_CHECKLIST_HOME/exports`
+
+Both commands accept `--output <path>`.
+
+## Test Data Cleanup
+
+Prefer temp roots such as:
+
+```bash
+AUTO_CHECKLIST_HOME=/tmp/auto-checklist-live
+```
+
+After testing:
+
+```bash
+rm -rf /tmp/auto-checklist-live
+```
+
+If test data was written into the real default root, inspect and back up first:
+
+```bash
+pnpm storage:info
+pnpm storage:backup
+```

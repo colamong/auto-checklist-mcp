@@ -11,6 +11,7 @@ This is the durable default. If a rule matters long term, put it here.
 - Prefer local-first storage and auditable file formats.
 - Keep the full agent response when a human follow-up item is captured.
 - Default MCP transport to `stdio` for local agent integration.
+- Keep Codex permission allowlists narrow and prefix-based.
 
 ## What Belongs Here
 
@@ -26,3 +27,27 @@ This is the durable default. If a rule matters long term, put it here.
 - Decisions in progress
 - Temporary project-specific notes
 - Ticket-level status updates
+
+## Permission Defaults
+
+Recommended `/permission` allowlists for this repo:
+
+- `["pnpm", "install"]`
+- `["pnpm", "--filter"]`
+- `["pnpm", "dev"]`
+- `["pnpm", "build"]`
+- `["pnpm", "test"]`
+- `["pnpm", "typecheck"]`
+
+Optional if the user wants git write operations delegated:
+
+- `["git", "status"]`
+- `["git", "diff"]`
+- `["git", "add"]`
+- `["git", "commit"]`
+
+Do not allow overly broad prefixes such as:
+
+- `["node"]`
+- `["python"]`
+- `["rm"]`

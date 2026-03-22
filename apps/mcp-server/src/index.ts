@@ -2,10 +2,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import {
-  captureResponse,
-  getCapturedResponse,
-  listChecklistItems,
-  updateChecklistItem,
+  captureHandoff,
+  ensureStorageReady,
+  getCapture,
+  listAttentionItems,
+  listRecentCaptures,
+  updateItemStatus,
 } from './storage.js'
 
 const server = new McpServer({
@@ -14,29 +16,33 @@ const server = new McpServer({
 })
 
 server.registerTool(
-  'capture_agent_handoff',
+  'capture_handoff',
   {
-    title: 'Capture agent handoff',
+    title: 'Capture handoff',
     description:
-      'Store the full agent response, a short summary, and checklist items that require later human review or follow-up.',
+      'Store the full agent response, workspace metadata, and checklist items for later human review.',
     inputSchema: {
       source: z.string().min(1),
+      workspacePath: z.string().min(1),
       summary: z.string().min(1),
       rawResponse: z.string().min(1),
+      capturedAt: z.string().optional(),
+      conversationId: z.string().optional(),
+      agentSessionId: z.string().optional(),
       items: z
         .array(
           z.object({
             title: z.string().min(1),
             details: z.string().min(1),
-            priority: z.enum(['low', 'medium', 'high', 'critical']).optional(),
-            needsHumanAction: z.boolean().optional(),
+            kind: z.enum(['needs_human', 'follow_up']),
+            priority: z.enum(['low', 'medium', 'high', 'critical']),
           }),
         )
         .min(1),
     },
   },
   async (input) => {
-    const result = await captureResponse(input)
+    const result = await captureHandoff(input)
 
     return {
       content: [
@@ -44,10 +50,10 @@ server.registerTool(
           type: 'text',
           text: JSON.stringify(
             {
-              responseId: result.response.id,
-              storedAt: result.responsePath,
-              checklistPath: result.checklistPath,
-              openItems: result.openItems,
+              captureId: result.capture.id,
+              databasePath: result.databasePath,
+              itemCount: result.itemCount,
+              openCount: result.openCount,
             },
             null,
             2,
@@ -59,16 +65,42 @@ server.registerTool(
 )
 
 server.registerTool(
-  'list_checklist_items',
+  'list_recent_captures',
   {
-    title: 'List checklist items',
-    description: 'Read locally stored checklist items. Default is all items.',
+    title: 'List recent captures',
+    description:
+      'Read recent captures or search existing captures without already knowing a capture ID.',
     inputSchema: {
-      status: z.enum(['open', 'in_progress', 'blocked', 'done', 'dismissed']).optional(),
+      workspacePath: z.string().optional(),
+      source: z.string().optional(),
+      searchQuery: z.string().optional(),
+      sort: z.enum(['captured_at_desc', 'captured_at_asc']).optional(),
+      limit: z.number().int().positive().max(100).optional(),
     },
   },
-  async ({ status }) => {
-    const items = await listChecklistItems(status)
+  async (input) => {
+    const captures = await listRecentCaptures(input)
+
+    return {
+      content: [{ type: 'text', text: JSON.stringify(captures, null, 2) }],
+    }
+  },
+)
+
+server.registerTool(
+  'list_attention_items',
+  {
+    title: 'List attention items',
+    description:
+      'Read locally stored checklist items that still need human attention.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      source: z.string().optional(),
+      limit: z.number().int().positive().max(100).optional(),
+    },
+  },
+  async (input) => {
+    const items = await listAttentionItems(input)
 
     return {
       content: [{ type: 'text', text: JSON.stringify(items, null, 2) }],
@@ -77,18 +109,18 @@ server.registerTool(
 )
 
 server.registerTool(
-  'update_checklist_item',
+  'update_item_status',
   {
-    title: 'Update checklist item',
-    description: 'Change checklist item status after a human or agent resolves it.',
+    title: 'Update item status',
+    description: 'Change checklist item status or save a human triage note.',
     inputSchema: {
       itemId: z.string().min(1),
       status: z.enum(['open', 'in_progress', 'blocked', 'done', 'dismissed']),
-      resolutionNote: z.string().optional(),
+      userNote: z.string().optional(),
     },
   },
-  async ({ itemId, resolutionNote, status }) => {
-    const item = await updateChecklistItem(itemId, status, resolutionNote)
+  async ({ itemId, status, userNote }) => {
+    const item = await updateItemStatus({ itemId, status, userNote })
 
     return {
       content: [{ type: 'text', text: JSON.stringify(item, null, 2) }],
@@ -97,16 +129,16 @@ server.registerTool(
 )
 
 server.registerTool(
-  'get_captured_response',
+  'get_capture',
   {
-    title: 'Get captured response',
-    description: 'Read the full stored response by response ID.',
+    title: 'Get capture',
+    description: 'Read the full stored capture by capture ID.',
     inputSchema: {
-      responseId: z.string().min(1),
+      captureId: z.string().min(1),
     },
   },
-  async ({ responseId }) => {
-    const response = await getCapturedResponse(responseId)
+  async ({ captureId }) => {
+    const response = await getCapture(captureId)
 
     return {
       content: [{ type: 'text', text: JSON.stringify(response, null, 2) }],
@@ -115,23 +147,43 @@ server.registerTool(
 )
 
 server.registerResource(
-  'open-checklist',
-  'checklist://open',
+  'recent-captures',
+  'checklist://captures/recent',
   {
-    title: 'Open checklist items',
-    description: 'Current open human follow-up items stored locally.',
+    title: 'Recent captures',
+    description: 'Recent stored captures for rediscovery without a remembered capture ID.',
     mimeType: 'application/json',
   },
   async () => ({
     contents: [
       {
-        uri: 'checklist://open',
+        uri: 'checklist://captures/recent',
         mimeType: 'application/json',
-        text: JSON.stringify(await listChecklistItems('open'), null, 2),
+        text: JSON.stringify(await listRecentCaptures({ limit: 25 }), null, 2),
       },
     ],
   }),
 )
 
+server.registerResource(
+  'attention-items',
+  'checklist://attention',
+  {
+    title: 'Attention items',
+    description: 'Current human-attention checklist items stored locally.',
+    mimeType: 'application/json',
+  },
+  async () => ({
+    contents: [
+      {
+        uri: 'checklist://attention',
+        mimeType: 'application/json',
+        text: JSON.stringify(await listAttentionItems(), null, 2),
+      },
+    ],
+  }),
+)
+
+await ensureStorageReady()
 const transport = new StdioServerTransport()
 await server.connect(transport)

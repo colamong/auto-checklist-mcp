@@ -1,6 +1,6 @@
 # Ticket: dogfooding helper for realistic handoffs
 
-- `Status`: open
+- `Status`: done
 - `Owner`: coding-agent
 - `Priority`: P1
 - `Created`: 2026-03-22
@@ -34,3 +34,4 @@ TASK-012 confirmed that end-to-end validation is possible, but the current repo 
 ## Updates
 
 - 2026-03-22: Created from TASK-012 after dogfooding required a custom MCP client script.
+- 2026-03-22: Added `scripts/dogfood-handoffs.mjs` plus package scripts for repeatable realistic local capture seeding.

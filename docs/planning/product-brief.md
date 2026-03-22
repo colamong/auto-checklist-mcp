@@ -26,7 +26,6 @@ The user repeatedly misses these handoff items, so the product must preserve the
 ## Initial Success Criteria
 
 - an agent can save a handoff in one tool call
-- stored data is readable as plain files on disk
+- stored data is durable in a local SQLite database
 - a human can list open items later
 - the original full response can always be traced back from a checklist item
-

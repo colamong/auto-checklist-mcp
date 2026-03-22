@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { cookies, headers } from 'next/headers'
 import {
   type CaptureRecord,
   type CapturedResponse,
@@ -7,6 +8,13 @@ import {
 } from '@auto-checklist/core'
 import { getCapture, getDashboardSnapshot } from '@auto-checklist/core/server'
 import { updateItemAction } from './actions'
+import {
+  type AppLocale,
+  getDictionary,
+  getPreferredLocale,
+  toDateLocale,
+} from './i18n'
+import { UiPreferences } from './ui-preferences'
 
 const attentionStatusOptions: Array<{
   value: 'active' | 'open' | 'in_progress' | 'blocked'
@@ -21,6 +29,9 @@ const attentionStatusOptions: Array<{
 type AttentionStatusFilter = 'active' | 'open' | 'in_progress' | 'blocked'
 type AttentionSort = 'priority' | 'updated_at'
 type CaptureSort = 'captured_at_desc' | 'captured_at_asc'
+type ThemeMode = 'system' | 'light' | 'dark'
+type AccentMode = 'amber' | 'blue' | 'mint'
+type FontScale = 'sm' | 'md' | 'lg'
 
 const triageStatusOptions: ChecklistStatus[] = [
   'open',
@@ -40,8 +51,45 @@ const captureSortOptions: Array<{ value: CaptureSort; label: string }> = [
   { value: 'captured_at_asc', label: 'Oldest first' },
 ]
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat('ko-KR', {
+const sampleAttentionItems = [
+  {
+    id: 'sample-1',
+    title: 'Review the local MCP server env defaults',
+    captureSummary: 'Verify AUTO_CHECKLIST_HOME and workspace routing before daily use.',
+    priority: 'high',
+    status: 'open',
+    source: 'codex',
+    workspacePath: '/Users/minseok/git/auto-checklist',
+  },
+  {
+    id: 'sample-2',
+    title: 'Confirm handoff queue wording for human reviewers',
+    captureSummary: 'Tighten labels so the operator understands what needs action first.',
+    priority: 'medium',
+    status: 'open',
+    source: 'claude-code',
+    workspacePath: '/Users/minseok/git/auto-checklist',
+  },
+  {
+    id: 'sample-3',
+    title: 'Decide whether follow_up items should be archived automatically',
+    captureSummary: 'Current behavior keeps them visible in capture history only.',
+    priority: 'medium',
+    status: 'in_progress',
+    source: 'codex',
+    workspacePath: '/Users/minseok/git/auto-checklist',
+  },
+] as const
+
+const quickActionValues: ChecklistStatus[] = [
+  'done',
+  'in_progress',
+  'blocked',
+  'dismissed',
+]
+
+function formatDate(value: string, locale: AppLocale) {
+  return new Intl.DateTimeFormat(toDateLocale(locale), {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date(value))
@@ -216,10 +264,62 @@ function FilterChip({
   )
 }
 
+function OrderForm({
+  captureId,
+  filters,
+  label,
+  name,
+  options,
+  value,
+}: {
+  captureId?: string | null
+  filters: {
+    workspacePath?: string
+    source?: string
+    status?: string
+    query?: string
+    attentionSort?: string
+    captureSort?: string
+  }
+  label: string
+  name: 'attentionSort' | 'captureSort'
+  options: Array<{ value: string; label: string }>
+  value: string
+}) {
+  return (
+    <form action="/" className="inline-order-form" method="get">
+      <input name="captureId" type="hidden" value={captureId ?? ''} />
+      <input name="query" type="hidden" value={filters.query ?? ''} />
+      <input name="workspacePath" type="hidden" value={filters.workspacePath ?? ''} />
+      <input name="source" type="hidden" value={filters.source ?? ''} />
+      <input name="status" type="hidden" value={filters.status ?? ''} />
+      <input
+        name={name === 'attentionSort' ? 'captureSort' : 'attentionSort'}
+        type="hidden"
+        value={name === 'attentionSort' ? filters.captureSort ?? '' : filters.attentionSort ?? ''}
+      />
+      <label className="inline-order-field">
+        <span>{label}</span>
+        <select defaultValue={value} name={name}>
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button className="order-apply-button" type="submit">
+        Go
+      </button>
+    </form>
+  )
+}
+
 function CaptureLink({
   capture,
   active,
   filters,
+  locale,
 }: {
   capture: CaptureRecord
   active: boolean
@@ -231,6 +331,7 @@ function CaptureLink({
     attentionSort?: string
     captureSort?: string
   }
+  locale: AppLocale
 }) {
   const traceSummary = captureTraceSummary(capture)
 
@@ -252,7 +353,8 @@ function CaptureLink({
         <p>{capture.source}</p>
         {traceSummary ? <p>{traceSummary}</p> : null}
       </div>
-      <span>{workspaceLabel(capture.workspacePath)}</span>
+      <span className="capture-workspace">{workspaceLabel(capture.workspacePath)}</span>
+      <time className="capture-time">{formatDate(capture.capturedAt, locale)}</time>
     </Link>
   )
 }
@@ -260,6 +362,8 @@ function CaptureLink({
 function CaptureDetail({
   capture,
   filters,
+  locale,
+  text,
 }: {
   capture: CapturedResponse
   filters: {
@@ -270,6 +374,8 @@ function CaptureDetail({
     attentionSort?: string
     captureSort?: string
   }
+  locale: AppLocale
+  text: ReturnType<typeof getDictionary>
 }) {
   const traceSummary = captureTraceSummary(capture)
 
@@ -277,49 +383,15 @@ function CaptureDetail({
     <section className="panel detail-panel">
       <header className="panel-header">
         <div>
-          <p className="eyebrow">Captured response</p>
+          <p className="eyebrow">{text.capturedResponse}</p>
           <h2>{capture.summary}</h2>
         </div>
         <div className="meta-cluster">
           <span>{capture.source}</span>
           <span>{workspaceLabel(capture.workspacePath)}</span>
-          <span>{formatDate(capture.capturedAt)}</span>
+          <span>{formatDate(capture.capturedAt, locale)}</span>
         </div>
       </header>
-
-      {hasCaptureTraceMetadata(capture) ? (
-        <div className="raw-card">
-          <div className="raw-header">
-            <strong>Trace metadata</strong>
-            <span>대화 흐름과 agent 실행 세션 추적</span>
-          </div>
-          <div className="trace-grid">
-            {capture.conversationId ? (
-              <div className="trace-card">
-                <strong>Conversation</strong>
-                <code>{capture.conversationId}</code>
-                <p>같은 대화 흐름에서 나온 capture를 다시 찾을 때 사용한다.</p>
-              </div>
-            ) : null}
-            {capture.agentSessionId ? (
-              <div className="trace-card">
-                <strong>Agent session</strong>
-                <code>{capture.agentSessionId}</code>
-                <p>특정 실행 세션이나 tool run과 대응시킬 때 사용한다.</p>
-              </div>
-            ) : null}
-          </div>
-          {traceSummary ? <p className="trace-summary">{traceSummary}</p> : null}
-        </div>
-      ) : null}
-
-      <div className="raw-card">
-        <div className="raw-header">
-          <strong>Raw response</strong>
-          <span>Immutable record</span>
-        </div>
-        <pre>{capture.rawResponse}</pre>
-      </div>
 
       <div className="item-stack">
         {capture.items.map((item) => (
@@ -354,8 +426,28 @@ function CaptureDetail({
             <h3>{item.title}</h3>
             <p className="item-details">{item.details}</p>
 
+            <div className="quick-actions" aria-label="Quick status actions">
+              {quickActionValues.map((option) => (
+                <button
+                  className="quick-action"
+                  key={option}
+                  name="quickStatus"
+                  type="submit"
+                  value={option}
+                >
+                  {option === 'done'
+                    ? text.done
+                    : option === 'in_progress'
+                      ? text.inProgress
+                      : option === 'blocked'
+                        ? text.blocked
+                        : text.dismiss}
+                </button>
+              ))}
+            </div>
+
             <label className="field">
-              <span>Status</span>
+              <span>{text.status}</span>
               <select defaultValue={item.status} name="status">
                 {triageStatusOptions.map((status) => (
                   <option key={status} value={status}>
@@ -366,20 +458,148 @@ function CaptureDetail({
             </label>
 
             <label className="field">
-              <span>User note</span>
+              <span>{text.userNote}</span>
               <textarea
                 defaultValue={item.userNote ?? ''}
                 name="userNote"
-                placeholder="사람이 직접 확인한 내용이나 결정 메모"
+                placeholder={text.userNotePlaceholder}
                 rows={3}
               />
             </label>
 
             <button className="action-button" type="submit">
-              Save triage
+              {text.saveTriage}
             </button>
           </form>
         ))}
+      </div>
+
+      {hasCaptureTraceMetadata(capture) ? (
+        <details className="detail-disclosure">
+          <summary>{text.traceMetadata}</summary>
+          <div className="raw-card disclosure-card">
+            <div className="raw-header">
+              <strong>{text.traceMetadata}</strong>
+              <span>{text.traceHelp}</span>
+            </div>
+            <div className="trace-grid">
+              {capture.conversationId ? (
+                <div className="trace-card">
+                  <strong>{text.conversation}</strong>
+                  <code>{capture.conversationId}</code>
+                  <p>{text.traceConversationHelp}</p>
+                </div>
+              ) : null}
+              {capture.agentSessionId ? (
+                <div className="trace-card">
+                  <strong>{text.agentSession}</strong>
+                  <code>{capture.agentSessionId}</code>
+                  <p>{text.traceSessionHelp}</p>
+                </div>
+              ) : null}
+            </div>
+            {traceSummary ? <p className="trace-summary">{traceSummary}</p> : null}
+          </div>
+        </details>
+      ) : null}
+
+      <details className="detail-disclosure">
+        <summary>{text.rawResponse}</summary>
+        <div className="raw-card disclosure-card">
+          <div className="raw-header">
+            <strong>{text.rawResponse}</strong>
+            <span>{text.immutableRecord}</span>
+          </div>
+          <pre>{capture.rawResponse}</pre>
+        </div>
+      </details>
+    </section>
+  )
+}
+
+function SampleCaptureDetail({
+  text,
+}: {
+  text: ReturnType<typeof getDictionary>
+}) {
+  return (
+    <section className="panel detail-panel sample-detail-panel">
+      <header className="panel-header">
+        <div>
+          <p className="eyebrow">{text.selectedPreview}</p>
+          <h2>{text.sampleItemTitle}</h2>
+        </div>
+        <div className="meta-cluster">
+          <span>codex</span>
+          <span>auto-checklist</span>
+          <span>{text.samplePreview}</span>
+        </div>
+      </header>
+
+      <div className="raw-card">
+        <div className="raw-header">
+          <strong>{text.decisionContext}</strong>
+          <span>{text.previewOnly}</span>
+        </div>
+        <p className="item-details">{text.sampleDetailBody}</p>
+      </div>
+
+      <div className="item-stack">
+        <article className="item-card">
+          <div className="item-top">
+            <div>
+              <span className="badge badge-kind needs_human">needs_human</span>
+              <span className="badge badge-priority high">high</span>
+            </div>
+            <span className="badge badge-status open">open</span>
+          </div>
+
+          <h3>{text.sampleItemTitle}</h3>
+          <p className="item-details">{text.sampleItemDetails}</p>
+
+          <div className="quick-actions" aria-label="Quick status actions">
+            {quickActionValues.map((option) => (
+              <button
+                className="quick-action"
+                disabled
+                key={option}
+                type="button"
+              >
+                {option === 'done'
+                  ? text.done
+                  : option === 'in_progress'
+                    ? text.inProgress
+                    : option === 'blocked'
+                      ? text.blocked
+                      : text.dismiss}
+              </button>
+            ))}
+          </div>
+
+          <label className="field">
+            <span>{text.status}</span>
+            <select defaultValue="open" disabled>
+              <option value="open">open</option>
+              <option value="in_progress">in_progress</option>
+              <option value="blocked">blocked</option>
+              <option value="done">done</option>
+              <option value="dismissed">dismissed</option>
+            </select>
+          </label>
+
+          <label className="field">
+            <span>{text.userNote}</span>
+            <textarea
+              defaultValue={text.sampleNote}
+              disabled
+              rows={3}
+            />
+          </label>
+
+          <button className="action-button" type="button" disabled>
+            {text.saveTriage}
+          </button>
+        </article>
       </div>
     </section>
   )
@@ -391,6 +611,18 @@ export default async function HomePage({
   searchParams?: Promise<Record<string, string | string[] | undefined>>
 }) {
   const params = searchParams ? await searchParams : undefined
+  const cookieStore = await cookies()
+  const headerStore = await headers()
+  const locale = getPreferredLocale(
+    cookieStore.get('ui-language')?.value,
+    headerStore.get('accept-language'),
+  )
+  const text = getDictionary(locale)
+  const initialTheme = (cookieStore.get('ui-theme')?.value as ThemeMode | undefined) ?? 'system'
+  const initialAccent =
+    (cookieStore.get('ui-accent')?.value as AccentMode | undefined) ?? 'amber'
+  const initialFontScale =
+    (cookieStore.get('ui-font-scale')?.value as FontScale | undefined) ?? 'md'
   const filters = {
     workspacePath: normalize(params?.workspacePath),
     source: normalize(params?.source),
@@ -399,6 +631,81 @@ export default async function HomePage({
     attentionSort: normalizeAttentionSort(params?.attentionSort),
     captureSort: normalizeCaptureSort(params?.captureSort),
   }
+  const localizedAttentionStatusOptions = attentionStatusOptions.map((option) => ({
+    value: option.value,
+    label:
+      option.value === 'active'
+        ? locale === 'ko'
+          ? '열린 항목 전체'
+          : locale === 'ja'
+            ? '進行中すべて'
+            : locale === 'zh-CN'
+              ? '全部进行中'
+              : locale === 'de'
+                ? 'Alle aktiven'
+                : locale === 'fr'
+                  ? 'Tous actifs'
+                  : 'Any active'
+        : option.value === 'open'
+          ? text.statsOpen
+          : option.value === 'in_progress'
+            ? text.inProgress
+            : text.blocked,
+  }))
+  const localizedAttentionSortOptions = attentionSortOptions.map((option) => ({
+    value: option.value,
+    label:
+      option.value === 'priority'
+        ? locale === 'ko'
+          ? '우선순위 먼저'
+          : locale === 'ja'
+            ? '優先度順'
+            : locale === 'zh-CN'
+              ? '按优先级'
+              : locale === 'de'
+                ? 'Priorität zuerst'
+                : locale === 'fr'
+                  ? 'Priorité d’abord'
+                  : 'Urgency first'
+        : locale === 'ko'
+          ? '최근 업데이트 순'
+          : locale === 'ja'
+            ? '更新順'
+            : locale === 'zh-CN'
+              ? '按更新时间'
+              : locale === 'de'
+                ? 'Zuletzt aktualisiert'
+                : locale === 'fr'
+                  ? 'Mise à jour récente'
+                  : 'Recently updated',
+  }))
+  const localizedCaptureSortOptions = captureSortOptions.map((option) => ({
+    value: option.value,
+    label:
+      option.value === 'captured_at_desc'
+        ? locale === 'ko'
+          ? '최신순'
+          : locale === 'ja'
+            ? '新しい順'
+            : locale === 'zh-CN'
+              ? '最新优先'
+              : locale === 'de'
+                ? 'Neueste zuerst'
+                : locale === 'fr'
+                  ? 'Les plus récents'
+                  : 'Newest first'
+        : locale === 'ko'
+          ? '오래된 순'
+          : locale === 'ja'
+            ? '古い順'
+            : locale === 'zh-CN'
+              ? '最旧优先'
+              : locale === 'de'
+                ? 'Älteste zuerst'
+                : locale === 'fr'
+                  ? 'Les plus anciens'
+                  : 'Oldest first',
+  }))
   const dashboard = await getDashboardSnapshot({
     workspacePath: filters.workspacePath,
     source: filters.source,
@@ -439,220 +746,271 @@ export default async function HomePage({
     filters.workspacePath ||
       filters.source ||
       filters.query ||
-      filters.status !== 'active' ||
-      filters.attentionSort !== 'priority' ||
-      filters.captureSort !== 'captured_at_desc',
+      filters.status !== 'active',
+  )
+  const hasAdvancedFilters = Boolean(
+    filters.workspacePath ||
+      filters.source,
   )
   const activeCaptureId = selectedCapture?.id ?? null
 
   return (
     <main className="dashboard-shell">
+      <div className="shell-topbar">
+        <div className="shell-brand">
+          <p className="eyebrow">Auto Checklist</p>
+        </div>
+        <UiPreferences
+          initialAccent={initialAccent}
+          initialFontScale={initialFontScale}
+          initialLocale={locale}
+          initialTheme={initialTheme}
+          labels={{
+            theme: text.theme,
+            settings: text.settings,
+            resetPreferences: text.resetPreferences,
+            accent: text.accent,
+            fontSize: text.fontSize,
+            language: text.language,
+            light: text.light,
+            dark: text.dark,
+            system: text.system,
+            small: text.small,
+            medium: text.medium,
+            large: text.large,
+            amber: text.amber,
+            blue: text.blue,
+            mint: text.mint,
+          }}
+        />
+      </div>
+
       <section className="hero-card">
         <div>
-          <p className="eyebrow">Local MCP checklist</p>
-          <h1>에이전트가 남긴 후속 작업을 로컬에서 놓치지 않게 관리한다</h1>
+          <h1>{text.pageTitle}</h1>
         </div>
-        <p className="lead">
-          Codex, Claude Code 같은 코딩 에이전트의 답변 전문과 요약, 사람
-          확인이 필요한 항목을 하나의 capture로 저장하고 triage한다.
-        </p>
+        <p className="lead">{text.pageLead}</p>
       </section>
 
-      <section className="summary-grid">
+      <section className="summary-grid summary-strip" aria-label="Queue stats">
         <article className="summary-card">
-          <span>Open items</span>
+          <span>{text.statsOpen}</span>
           <strong>{dashboard.summary.open}</strong>
         </article>
         <article className="summary-card">
-          <span>Needs human</span>
+          <span>{text.statsNeedsHuman}</span>
           <strong>{dashboard.summary.needsHuman}</strong>
         </article>
         <article className="summary-card">
-          <span>Recent captures</span>
+          <span>{text.statsCaptures}</span>
           <strong>{dashboard.summary.captures}</strong>
         </article>
       </section>
 
-      <section className="panel">
-        <header className="panel-header">
-          <div>
-            <p className="eyebrow">Attention queue</p>
-            <h2>사람 확인이 필요한 항목</h2>
-          </div>
-          <form action="/" method="get" className="filter-form">
+      <section className="panel utility-panel">
+        <form action="/" method="get" className="utility-form">
+          <input name="captureId" type="hidden" value={activeCaptureId ?? ''} />
+          <label className="field utility-search">
+            <span>{text.search}</span>
             <input
-              name="captureId"
-              type="hidden"
-              value={activeCaptureId ?? ''}
+              defaultValue={filters.query ?? ''}
+              name="query"
+              placeholder={`${text.search}...`}
             />
-            <label className="field search-field">
-              <span>Search</span>
-              <input
-                defaultValue={filters.query ?? ''}
-                name="query"
-                placeholder="summary, item title, conversation/session 검색"
-              />
-            </label>
+          </label>
 
-            <label className="field">
-              <span>Workspace</span>
-              <input
-                defaultValue={filters.workspacePath ?? ''}
-                name="workspacePath"
-                placeholder="/Users/minseok/git/auto-checklist"
-              />
-            </label>
+          <label className="field utility-status">
+            <span>{text.status}</span>
+            <select defaultValue={filters.status} name="status">
+              {localizedAttentionStatusOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
 
-            <label className="field">
-              <span>Source</span>
-              <input
-                defaultValue={filters.source ?? ''}
-                name="source"
-                placeholder="codex"
-              />
-            </label>
+          <div className="utility-actions">
+            <details className="filters-disclosure" open={hasAdvancedFilters}>
+              <summary>{text.filters}</summary>
+              <div className="advanced-filter-grid">
+                <label className="field">
+                  <span>{text.workspace}</span>
+                  <input
+                    defaultValue={filters.workspacePath ?? ''}
+                    name="workspacePath"
+                    placeholder="/Users/minseok/git/auto-checklist"
+                  />
+                </label>
 
-            <label className="field">
-              <span>Status</span>
-              <select defaultValue={filters.status} name="status">
-                {attentionStatusOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="field">
-              <span>Attention order</span>
-              <select defaultValue={filters.attentionSort} name="attentionSort">
-                {attentionSortOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="field">
-              <span>Recent capture order</span>
-              <select defaultValue={filters.captureSort} name="captureSort">
-                {captureSortOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div className="filter-actions">
-              <button className="action-button" type="submit">
-                Apply filters
-              </button>
-              <Link className="reset-link" href="/">
-                Clear
-              </Link>
-            </div>
-          </form>
-        </header>
-
-        <div className="filter-summary">
-          <FilterChip
-            active={filters.query !== undefined}
-            label="search"
-            value={filters.query ?? 'any'}
-          />
-          <FilterChip
-            active={filters.workspacePath !== undefined}
-            label="workspace"
-            value={filters.workspacePath ?? 'any'}
-          />
-          <FilterChip
-            active={filters.source !== undefined}
-            label="source"
-            value={filters.source ?? 'any'}
-          />
-          <FilterChip
-            active={filters.status !== 'active'}
-            label="status"
-            value={filters.status}
-          />
-          <FilterChip
-            active={filters.attentionSort !== 'priority'}
-            label="attention order"
-            value={filters.attentionSort}
-          />
-          <FilterChip
-            active={filters.captureSort !== 'captured_at_desc'}
-            label="recent order"
-            value={filters.captureSort}
-          />
-        </div>
-
-        {dashboard.attentionItems.length === 0 ? (
-          <div className="empty-panel">
-            <strong>
-              {hasFilters ? '필터에 맞는 attention item이 없습니다.' : '저장된 attention item이 없습니다.'}
-            </strong>
-            <p>
-              {hasFilters
-                ? '필터를 조정하면 SQLite-backed attention queue가 다시 표시됩니다.'
-                : 'MCP `capture_handoff` 도구 호출 후 이 큐에 항목이 나타납니다.'}
-            </p>
+                <label className="field">
+                  <span>{text.source}</span>
+                  <input
+                    defaultValue={filters.source ?? ''}
+                    name="source"
+                    placeholder="codex"
+                  />
+                </label>
+              </div>
+            </details>
+            <button className="action-button utility-submit" type="submit">
+              {text.apply}
+            </button>
+            <Link className="reset-link" href={buildHref({ attentionSort: filters.attentionSort, captureSort: filters.captureSort })}>
+              {text.clearFilters}
+            </Link>
           </div>
-        ) : (
-          <div className="attention-list">
-            {dashboard.attentionItems.map((item) => (
-              <Link
-                className="attention-card"
-                href={buildHref({
-                  captureId: item.captureId,
-                  workspacePath: filters.workspacePath,
-                  source: filters.source,
-                  status: filters.status,
-                  query: filters.query,
-                  attentionSort: filters.attentionSort,
-                  captureSort: filters.captureSort,
-                })}
-                key={item.id}
-              >
-                <div className="item-top">
-                  <div>
-                    <span className={`badge badge-priority ${item.priority}`}>
-                      {item.priority}
-                    </span>
-                    <span className="badge badge-kind needs_human">
-                      needs_human
-                    </span>
-                  </div>
-                  <span className={`badge badge-status ${item.status}`}>
-                    {item.status}
-                  </span>
-                </div>
-                <strong>{item.title}</strong>
-                <p>{item.captureSummary}</p>
-                <footer>
-                  <span>{workspaceLabel(item.workspacePath)}</span>
-                  <span>{item.source}</span>
-                </footer>
-              </Link>
-            ))}
+        </form>
+
+        {hasFilters ? (
+          <div className="filter-summary utility-filter-summary">
+            <FilterChip
+              active={filters.query !== undefined}
+              label={text.search}
+              value={filters.query ?? 'any'}
+            />
+            <FilterChip
+              active={filters.workspacePath !== undefined}
+              label={text.workspace}
+              value={filters.workspacePath ?? 'any'}
+            />
+            <FilterChip
+              active={filters.source !== undefined}
+              label={text.source}
+              value={filters.source ?? 'any'}
+            />
+            <FilterChip
+              active={filters.status !== 'active'}
+              label={text.status}
+              value={filters.status}
+            />
           </div>
-        )}
+        ) : null}
       </section>
 
-      <section className="panel">
+      <section className="dashboard-grid">
+        <section className="panel queue-panel">
+          <header className="panel-header">
+            <div>
+              <p className="eyebrow">{text.queueEyebrow}</p>
+              <h2>{text.queueTitle}</h2>
+            </div>
+            <OrderForm
+              captureId={activeCaptureId}
+              filters={filters}
+              label={text.queueOrder}
+              name="attentionSort"
+              options={localizedAttentionSortOptions}
+              value={filters.attentionSort}
+            />
+          </header>
+
+          {dashboard.attentionItems.length === 0 ? (
+            <div className="attention-list">
+              <div className="empty-panel sample-panel">
+                <p className="sample-label">{text.previewItems}</p>
+                <strong>
+                  {hasFilters ? text.noMatchingItems : text.noLiveItems}
+                </strong>
+                <p>{text.previewHelp}</p>
+              </div>
+              {sampleAttentionItems.map((item) => (
+                <article className="attention-card is-sample" key={item.id}>
+                  <div className="item-top">
+                    <div>
+                      <span className={`badge badge-priority ${item.priority}`}>
+                        {item.priority}
+                      </span>
+                      <span className="badge badge-kind needs_human">
+                        {text.previewOnly}
+                      </span>
+                    </div>
+                    <span className={`badge badge-status ${item.status}`}>
+                      {item.status}
+                    </span>
+                  </div>
+                  <strong>{item.title}</strong>
+                  <footer>
+                    <span>{item.source}</span>
+                    <span>{workspaceLabel(item.workspacePath)}</span>
+                  </footer>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="attention-list">
+              {dashboard.attentionItems.map((item) => (
+                <Link
+                  className={`attention-card${item.captureId === activeCaptureId ? ' is-active' : ''}`}
+                  href={buildHref({
+                    captureId: item.captureId,
+                    workspacePath: filters.workspacePath,
+                    source: filters.source,
+                    status: filters.status,
+                    query: filters.query,
+                    attentionSort: filters.attentionSort,
+                    captureSort: filters.captureSort,
+                  })}
+                  key={item.id}
+                >
+                  <div className="item-top">
+                    <div>
+                      <span className={`badge badge-priority ${item.priority}`}>
+                        {item.priority}
+                      </span>
+                      <span className="badge badge-kind needs_human">
+                        needs_human
+                      </span>
+                    </div>
+                    <span className={`badge badge-status ${item.status}`}>
+                      {item.status}
+                    </span>
+                  </div>
+                  <strong>{item.title}</strong>
+                  <footer>
+                    <span>{item.source}</span>
+                    <span>{workspaceLabel(item.workspacePath)}</span>
+                  </footer>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <div className="column-stack">
+          {selectedCapture ? (
+            <CaptureDetail
+              capture={selectedCapture}
+              filters={filters}
+              locale={locale}
+              text={text}
+            />
+          ) : (
+            <SampleCaptureDetail text={text} />
+          )}
+        </div>
+      </section>
+
+      <section className="panel secondary-panel">
         <header className="panel-header">
           <div>
-            <p className="eyebrow">Recent captures</p>
-            <h2>최근 저장된 답변</h2>
+            <p className="eyebrow">{text.recentEyebrow}</p>
+            <h2>{text.recentTitle}</h2>
           </div>
+          <OrderForm
+            captureId={activeCaptureId}
+            filters={filters}
+            label={text.recentCaptureOrder}
+            name="captureSort"
+            options={localizedCaptureSortOptions}
+            value={filters.captureSort}
+          />
         </header>
 
         {dashboard.recentCaptures.length === 0 ? (
           <div className="empty-panel">
-            <strong>아직 저장된 capture가 없습니다.</strong>
-            <p>로컬 MCP 서버를 실행하고 첫 handoff를 저장하면 여기에 나타납니다.</p>
+            <strong>{text.noCaptures}</strong>
+            <p>{text.noCapturesHelp}</p>
           </div>
         ) : (
           <div className="capture-list">
@@ -662,20 +1020,12 @@ export default async function HomePage({
                 capture={capture}
                 filters={filters}
                 key={capture.id}
+                locale={locale}
               />
             ))}
           </div>
         )}
       </section>
-
-      {selectedCapture ? (
-        <CaptureDetail capture={selectedCapture} filters={filters} />
-      ) : (
-        <section className="panel detail-panel empty-panel">
-          <strong>선택된 capture가 없습니다.</strong>
-          <p>좌측 목록에서 capture를 선택하면 원문과 triage 폼이 나타납니다.</p>
-        </section>
-      )}
     </main>
   )
 }

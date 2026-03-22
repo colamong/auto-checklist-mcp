@@ -26,19 +26,19 @@ Finishing implementation tasks is not the same as being ready for daily use. The
 
 - `capture_handoff` stores full response text, summary, workspace path, and checklist items in local SQLite
 - `list_attention_items`, `get_capture`, and `update_item_status` cover the human review loop end to end
+- `list_recent_captures` covers capture rediscovery without a remembered `captureId`
 - backup and export flows exist and respect `AUTO_CHECKLIST_HOME`
 - dashboard search, sorting, and trace metadata are available for local triage and rediscovery
 - the local product keeps data on disk and does not rely on hosted sync or background services
+- representative Codex-style and Claude Code-style runtime tests completed end to end against the live local MCP server
 
 ### Follow-up
 
-- `TASK-014`: validate real coding-agent workflows against the MCP tool contract
-- `TASK-015`: turn repeated usage findings into the next backlog after v1
+- `TASK-018`: run the final go-live checklist before treating the service as daily-driver ready
 
 ### Fail
 
-- `v1-ready` release call now: not yet
-- reason: the product has proven local workflow pieces, but the real agent integration path is still not validated enough to treat the release bar as closed
+- none
 
 ## Done When
 
@@ -48,9 +48,9 @@ Finishing implementation tasks is not the same as being ready for daily use. The
 
 ## Release Call
 
-Not v1-ready yet.
+v1-ready.
 
-The core local product loop is in place and the storage/backup/export paths are working, but the release bar still needs one more validation pass on real coding-agent workflows. The cleanest next gate is [TASK-014](/Users/minseok/git/auto-checklist/docs/tasks/TASK-014-real-workflow-integration-validation.md), followed by [TASK-015](/Users/minseok/git/auto-checklist/docs/tasks/TASK-015-post-v1-backlog-from-usage.md) once repeated usage is observed.
+The local product loop is now complete enough to call the service v1-ready. Real end-to-end runtime validation succeeded with both Codex-style and Claude Code-style workflows, and the operator loop now covers capture, rediscovery, readback, human triage, backup, export, and repeatable dogfooding. The remaining work is operational hardening rather than a missing core product capability. Use [TASK-018](/Users/minseok/git/auto-checklist/docs/tasks/TASK-018-v1-final-go-live-checklist.md) as the final go-live gate before treating it as a daily-driver tool.
 
 ## Notes
 
@@ -61,3 +61,4 @@ The core local product loop is in place and the storage/backup/export paths are 
 
 - 2026-03-22: Release-readiness ticket created for the post-implementation phase.
 - 2026-03-22: Readiness checklist recorded; v1 release call remains blocked pending real workflow integration validation.
+- 2026-03-22: Real Codex and Claude Code end-to-end MCP tests passed; release call moved to v1-ready.

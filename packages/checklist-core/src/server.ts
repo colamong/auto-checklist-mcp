@@ -1,0 +1,443 @@
+import fs from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import {
+  type AttentionItem,
+  type CaptureInput,
+  type CaptureRecord,
+  type CapturedResponse,
+  type ChecklistItem,
+  type ChecklistStatus,
+  isActiveStatus,
+  summarizeAttentionItems,
+} from './index'
+
+interface ListAttentionItemsOptions {
+  workspacePath?: string
+  source?: string
+  status?: 'active' | ChecklistStatus
+  limit?: number
+}
+
+interface DashboardSnapshotOptions {
+  workspacePath?: string
+  source?: string
+  status?: 'active' | ChecklistStatus
+  limit?: number
+}
+
+function getStorageRoot() {
+  return process.env.AUTO_CHECKLIST_HOME ?? path.join(os.homedir(), '.auto-checklist')
+}
+
+function getDatabasePath() {
+  return path.join(getStorageRoot(), 'auto-checklist.db')
+}
+
+function ensureStorageRoot() {
+  const root = getStorageRoot()
+
+  if (!fs.existsSync(root)) {
+    fs.mkdirSync(root, { recursive: true })
+  }
+
+  return root
+}
+
+function getDatabase() {
+  ensureStorageRoot()
+  const database = new DatabaseSync(getDatabasePath())
+  database.exec(`
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS captures (
+      id TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      workspace_path TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      raw_response TEXT NOT NULL,
+      captured_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      conversation_id TEXT,
+      agent_session_id TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS checklist_items (
+      id TEXT PRIMARY KEY,
+      capture_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      details TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      priority TEXT NOT NULL,
+      source TEXT NOT NULL,
+      user_note TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (capture_id) REFERENCES captures(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_captures_workspace_captured_at
+      ON captures(workspace_path, captured_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_checklist_items_status_kind_priority_updated
+      ON checklist_items(status, kind, priority, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_checklist_items_capture_id
+      ON checklist_items(capture_id);
+  `)
+
+  return database
+}
+
+function mapCaptureRecord(row: Record<string, unknown>): CaptureRecord {
+  return {
+    id: String(row.id),
+    source: String(row.source),
+    workspacePath: String(row.workspace_path),
+    summary: String(row.summary),
+    rawResponse: String(row.raw_response),
+    capturedAt: String(row.captured_at),
+    createdAt: String(row.created_at),
+  }
+}
+
+function mapChecklistItem(row: Record<string, unknown>): ChecklistItem {
+  return {
+    id: String(row.id),
+    captureId: String(row.capture_id),
+    title: String(row.title),
+    details: String(row.details),
+    kind: row.kind as ChecklistItem['kind'],
+    status: row.status as ChecklistStatus,
+    priority: row.priority as ChecklistItem['priority'],
+    source: String(row.source),
+    userNote: row.user_note === null ? null : String(row.user_note),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  }
+}
+
+function mapAttentionItem(row: Record<string, unknown>): AttentionItem {
+  return {
+    ...mapChecklistItem(row),
+    captureSummary: String(row.capture_summary),
+    workspacePath: String(row.workspace_path),
+    capturedAt: String(row.captured_at),
+  }
+}
+
+export async function ensureStorageReady() {
+  const root = getStorageRoot()
+  await mkdir(root, { recursive: true })
+  const database = getDatabase()
+  database.close()
+  return {
+    root,
+    databasePath: getDatabasePath(),
+  }
+}
+
+export async function captureHandoff(input: CaptureInput) {
+  const database = getDatabase()
+  const now = new Date().toISOString()
+  const captureId = `capture_${Date.now()}_${randomUUID().slice(0, 8)}`
+  const capturedAt = input.capturedAt ?? now
+
+  database.exec('BEGIN')
+
+  try {
+    database
+      .prepare(`
+        INSERT INTO captures (
+          id,
+          source,
+          workspace_path,
+          summary,
+          raw_response,
+          captured_at,
+          created_at,
+          conversation_id,
+          agent_session_id
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        captureId,
+        input.source,
+        input.workspacePath,
+        input.summary,
+        input.rawResponse,
+        capturedAt,
+        now,
+        input.conversationId ?? null,
+        input.agentSessionId ?? null,
+      )
+
+    const insertItem = database.prepare(`
+      INSERT INTO checklist_items (
+        id,
+        capture_id,
+        title,
+        details,
+        kind,
+        status,
+        priority,
+        source,
+        user_note,
+        created_at,
+        updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+
+    for (const item of input.items) {
+      const itemId = `item_${randomUUID().slice(0, 8)}`
+      insertItem.run(
+        itemId,
+        captureId,
+        item.title,
+        item.details,
+        item.kind,
+        'open',
+        item.priority,
+        input.source,
+        null,
+        now,
+        now,
+      )
+    }
+
+    database.exec('COMMIT')
+  } catch (error) {
+    database.exec('ROLLBACK')
+    database.close()
+    throw error
+  }
+
+  database.close()
+
+  const capture = await getCapture(captureId)
+  const attentionItems = await listAttentionItems({ limit: 200 })
+
+  return {
+    capture,
+    databasePath: getDatabasePath(),
+    itemCount: capture.items.length,
+    openCount: attentionItems.filter((item) => isActiveStatus(item.status)).length,
+  }
+}
+
+export async function listAttentionItems(options: ListAttentionItemsOptions = {}) {
+  const database = getDatabase()
+  const conditions = [
+    `checklist_items.kind = 'needs_human'`,
+  ]
+  const parameters: Array<string | number> = []
+
+  if (options.status && options.status !== 'active') {
+    conditions.push('checklist_items.status = ?')
+    parameters.push(options.status)
+  } else {
+    conditions.push(`checklist_items.status IN ('open', 'in_progress', 'blocked')`)
+  }
+
+  if (options.workspacePath) {
+    conditions.push('captures.workspace_path = ?')
+    parameters.push(options.workspacePath)
+  }
+
+  if (options.source) {
+    conditions.push('captures.source = ?')
+    parameters.push(options.source)
+  }
+
+  parameters.push(options.limit ?? 25)
+
+  const rows = database
+    .prepare(`
+      SELECT
+        checklist_items.*,
+        captures.summary AS capture_summary,
+        captures.workspace_path,
+        captures.captured_at
+      FROM checklist_items
+      JOIN captures ON captures.id = checklist_items.capture_id
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY
+        CASE checklist_items.priority
+          WHEN 'critical' THEN 4
+          WHEN 'high' THEN 3
+          WHEN 'medium' THEN 2
+          ELSE 1
+        END DESC,
+        checklist_items.updated_at DESC
+      LIMIT ?
+    `)
+    .all(...parameters) as Array<Record<string, unknown>>
+
+  database.close()
+
+  return rows.map(mapAttentionItem)
+}
+
+export async function listRecentCaptures(limit = 12, workspacePath?: string) {
+  const database = getDatabase()
+  let rows: Array<Record<string, unknown>>
+
+  if (workspacePath) {
+    rows = database
+      .prepare(`
+        SELECT *
+        FROM captures
+        WHERE workspace_path = ?
+        ORDER BY captured_at DESC
+        LIMIT ?
+      `)
+      .all(workspacePath, limit) as Array<Record<string, unknown>>
+  } else {
+    rows = database
+      .prepare(`
+        SELECT *
+        FROM captures
+        ORDER BY captured_at DESC
+        LIMIT ?
+      `)
+      .all(limit) as Array<Record<string, unknown>>
+  }
+
+  database.close()
+
+  return rows.map(mapCaptureRecord)
+}
+
+export async function getCapture(captureId: string): Promise<CapturedResponse> {
+  const database = getDatabase()
+  const captureRow = database
+    .prepare('SELECT * FROM captures WHERE id = ?')
+    .get(captureId) as Record<string, unknown> | undefined
+
+  if (!captureRow) {
+    database.close()
+    throw new Error(`Capture not found: ${captureId}`)
+  }
+
+  const itemRows = database
+    .prepare(`
+      SELECT *
+      FROM checklist_items
+      WHERE capture_id = ?
+      ORDER BY created_at ASC
+    `)
+    .all(captureId) as Array<Record<string, unknown>>
+
+  database.close()
+
+  return {
+    ...mapCaptureRecord(captureRow),
+    items: itemRows.map(mapChecklistItem),
+  }
+}
+
+export async function updateItemStatus(input: {
+  itemId: string
+  status: ChecklistStatus
+  userNote?: string
+}) {
+  const database = getDatabase()
+  const now = new Date().toISOString()
+  const existing = database
+    .prepare('SELECT * FROM checklist_items WHERE id = ?')
+    .get(input.itemId) as Record<string, unknown> | undefined
+
+  if (!existing) {
+    database.close()
+    throw new Error(`Checklist item not found: ${input.itemId}`)
+  }
+
+  database
+    .prepare(`
+      UPDATE checklist_items
+      SET status = ?, user_note = ?, updated_at = ?
+      WHERE id = ?
+    `)
+    .run(input.status, input.userNote?.trim() || null, now, input.itemId)
+
+  const updated = database
+    .prepare('SELECT * FROM checklist_items WHERE id = ?')
+    .get(input.itemId) as Record<string, unknown>
+
+  database.close()
+
+  return mapChecklistItem(updated)
+}
+
+export async function getDashboardSnapshot(
+  options: DashboardSnapshotOptions = {},
+) {
+  const attentionItems = await listAttentionItems({
+    workspacePath: options.workspacePath,
+    source: options.source,
+    status: options.status,
+    limit: options.limit ?? 12,
+  })
+  const recentCaptures = await listRecentCaptures(
+    options.limit ?? 12,
+    options.workspacePath,
+  )
+  const allActiveItems = await listAllActiveItems({
+    workspacePath: options.workspacePath,
+    source: options.source,
+    status: options.status,
+  })
+
+  return {
+    summary: {
+      ...summarizeAttentionItems(allActiveItems),
+      captures: recentCaptures.length,
+    },
+    attentionItems,
+    recentCaptures,
+  }
+}
+
+async function listAllActiveItems(options: {
+  workspacePath?: string
+  source?: string
+  status?: 'active' | ChecklistStatus
+}) {
+  const database = getDatabase()
+  const conditions = [`checklist_items.kind = 'needs_human'`]
+  const parameters: Array<string | number> = []
+
+  if (options.status && options.status !== 'active') {
+    conditions.push('checklist_items.status = ?')
+    parameters.push(options.status)
+  } else {
+    conditions.push(`checklist_items.status IN ('open', 'in_progress', 'blocked')`)
+  }
+
+  if (options.workspacePath) {
+    conditions.push('captures.workspace_path = ?')
+    parameters.push(options.workspacePath)
+  }
+
+  if (options.source) {
+    conditions.push('captures.source = ?')
+    parameters.push(options.source)
+  }
+
+  const rows = database
+    .prepare(`
+      SELECT checklist_items.*
+      FROM checklist_items
+      JOIN captures ON captures.id = checklist_items.capture_id
+      WHERE ${conditions.join(' AND ')}
+    `)
+    .all(...parameters) as Array<Record<string, unknown>>
+
+  database.close()
+
+  return rows.map(mapChecklistItem)
+}

@@ -22,8 +22,93 @@ The clarified product direction is:
 1. `corepack enable`
 2. `corepack prepare pnpm@latest --activate`
 3. `pnpm install`
-4. `pnpm dev:mcp`
-5. optionally `pnpm dev:web`
+4. optionally set `AUTO_CHECKLIST_HOME=/custom/path`
+5. `pnpm dev:mcp`
+6. optionally `pnpm dev:web`
+
+## MCP Tools
+
+- `capture_handoff`: store one agent response plus follow-up items
+- `list_attention_items`: read open items that still need human attention
+- `get_capture`: read the full stored capture by id
+- `update_item_status`: change an item status and save a human note
+
+## Capture Payload
+
+The copy-paste `capture_handoff` payload is:
+
+```json
+{
+  "source": "codex",
+  "workspacePath": "/Users/minseok/git/auto-checklist",
+  "summary": "사람 확인이 필요한 후속 작업 2건",
+  "rawResponse": "전체 답변 원문...",
+  "capturedAt": "2026-03-22T12:00:00.000Z",
+  "conversationId": "conv_123",
+  "agentSessionId": "session_456",
+  "items": [
+    {
+      "title": "환경 변수 확인",
+      "details": "실제 배포 전에 사람이 직접 확인",
+      "kind": "needs_human",
+      "priority": "high"
+    },
+    {
+      "title": "대시보드 문구 다듬기",
+      "details": "다음 고도화 작업으로 미뤄도 된다",
+      "kind": "follow_up",
+      "priority": "medium"
+    }
+  ]
+}
+```
+
+Required fields:
+
+- `source`
+- `workspacePath`
+- `summary`
+- `rawResponse`
+- `items`
+- each item must include `title`, `details`, `kind`, and `priority`
+
+Optional fields:
+
+- `capturedAt`
+- `conversationId`
+- `agentSessionId`
+
+Rules:
+
+- `rawResponse` is the immutable full answer text
+- `workspacePath` acts as the project/workspace identifier
+- `items.kind` must be either `needs_human` or `follow_up`
+- use at least one item per capture
+- keep multiple follow-up items from the same finished answer in one capture
+- create a new capture only when the agent has produced a different finished answer or a separate session handoff
+- do not add extra payload fields
+
+Common mistakes:
+
+- omitting `workspacePath`
+- using `needsHumanAction` instead of `kind`
+- leaving out `priority`
+- sending an empty `items` array
+- rewriting `rawResponse` instead of storing it verbatim
+
+## Local Storage
+
+- default storage root: `~/.auto-checklist`
+- override with `AUTO_CHECKLIST_HOME=/custom/path`
+- current storage engine: SQLite
+- database file: `$AUTO_CHECKLIST_HOME/auto-checklist.db`
+- use separate paths for real data and test data
+
+Operational guidance:
+
+- keep `rawResponse` unchanged after capture
+- edit only item status and `userNote`
+- back up the SQLite file if the handoff history matters
 
 ## Working Rules
 

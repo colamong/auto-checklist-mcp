@@ -104,11 +104,15 @@ Each item must include:
 
 ## Backup and Debugging
 
-- back up the SQLite file if capture history matters
+- check `pnpm storage:info` first if you need the active storage layout
 - backup source of truth: `$AUTO_CHECKLIST_HOME/auto-checklist.db`
 - default backup source of truth when unset: `~/.auto-checklist/auto-checklist.db`
-- safest manual backup: stop the local server and copy the SQLite file to another local path
-- portable export option: use `sqlite3 "$AUTO_CHECKLIST_HOME/auto-checklist.db" .dump` to write a local SQL dump
+- recommended backup flow: `pnpm storage:backup`
+- recommended export flow: `pnpm storage:export`
+- both CLI commands accept `--output <path>` when the default backup or export directory is not what you want
+- the backup command creates a local SQLite `.sqlite` copy; the export command writes a local JSON snapshot
+- manual fallback backup: stop the local server and copy the SQLite file to another local path
+- manual fallback export: use `sqlite3 "$AUTO_CHECKLIST_HOME/auto-checklist.db" .dump` to write a local SQL dump
 - backup and export are local-only operations; they do not change the MCP contract or storage schema
-- if data looks wrong, verify `AUTO_CHECKLIST_HOME` first before debugging the UI
+- if data looks wrong, verify `AUTO_CHECKLIST_HOME` first before debugging the UI or the CLI output
 - test runs should point at a temp directory, not the real operator database

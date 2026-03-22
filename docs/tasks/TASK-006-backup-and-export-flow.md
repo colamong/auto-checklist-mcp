@@ -26,13 +26,15 @@ The service stores meaningful handoff history locally. Without a backup/export p
 - The flow respects `AUTO_CHECKLIST_HOME`
 - The solution is simple enough to support and explain
 - The documented path clearly points to `$AUTO_CHECKLIST_HOME/auto-checklist.db` or the `~/.auto-checklist/auto-checklist.db` default
+- The documented operator path names `pnpm storage:info`, `pnpm storage:backup`, and `pnpm storage:export` as the recommended flow
 
 ## Notes
 
-- A documented manual flow is acceptable if it is explicit and safe
+- The current CLI is the recommended path; manual copy and `sqlite3` dump remain explicit fallback options
 - Do not introduce remote storage in this ticket
 
 ## Updates
 
 - 2026-03-22: Backlog ticket created from the current product plan.
 - 2026-03-22: Documented the local SQLite backup path and portable export flow using the current `AUTO_CHECKLIST_HOME` layout.
+- 2026-03-22: Updated documentation to prefer the current local CLI backup/export commands and keep manual fallback steps explicit.

@@ -112,7 +112,13 @@ Operational guidance:
 
 ## Backup And Export
 
-The local source of truth is the SQLite database file at:
+Use the CLI first:
+
+1. `pnpm storage:info` to inspect the real storage root and database path
+2. `pnpm storage:backup` to create a local SQLite backup
+3. `pnpm storage:export` to create a local JSON snapshot
+
+The local source of truth is still the SQLite database file at:
 
 `$AUTO_CHECKLIST_HOME/auto-checklist.db`
 
@@ -120,9 +126,28 @@ If `AUTO_CHECKLIST_HOME` is not set, the default location is:
 
 `~/.auto-checklist/auto-checklist.db`
 
-### Backup
+### Recommended CLI Flow
 
-The safest backup flow is to stop the local server, then copy the database file to another local path.
+`pnpm storage:info` prints the active storage layout, including:
+
+- `root`
+- `databasePath`
+- `backupDirectory`
+- `exportDirectory`
+
+`pnpm storage:backup` writes a `.sqlite` backup under:
+
+`$AUTO_CHECKLIST_HOME/backups/auto-checklist-backup-<timestamp>.sqlite`
+
+`pnpm storage:export` writes a JSON snapshot under:
+
+`$AUTO_CHECKLIST_HOME/exports/auto-checklist-export-<timestamp>.json`
+
+Both commands accept `--output <path>` if you want to place the result somewhere else.
+
+### Fallback Manual Flow
+
+If you need the raw database file itself, stop the local server and copy it to another local path.
 
 ```bash
 export AUTO_CHECKLIST_HOME="${AUTO_CHECKLIST_HOME:-$HOME/.auto-checklist}"
@@ -131,9 +156,7 @@ cp "$AUTO_CHECKLIST_HOME/auto-checklist.db" \
   "$HOME/Backups/auto-checklist/auto-checklist-$(date +%Y-%m-%d-%H%M%S).db"
 ```
 
-### Export
-
-If you need a portable local export, use SQLite's dump output against the same database file.
+If you need a SQL dump instead of the CLI JSON export, use SQLite directly.
 
 ```bash
 export AUTO_CHECKLIST_HOME="${AUTO_CHECKLIST_HOME:-$HOME/.auto-checklist}"
@@ -143,9 +166,9 @@ sqlite3 "$AUTO_CHECKLIST_HOME/auto-checklist.db" .dump \
 
 ### Notes
 
-- both flows respect `AUTO_CHECKLIST_HOME`
-- neither flow uploads data anywhere
-- if `sqlite3` is not installed, use the backup flow and add a local dump tool later
+- all paths respect `AUTO_CHECKLIST_HOME`
+- neither the CLI flow nor the manual fallback uploads data anywhere
+- if `sqlite3` is not installed, prefer `pnpm storage:export` or the backup flow
 
 ## Working Rules
 

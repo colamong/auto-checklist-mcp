@@ -19,6 +19,9 @@ export async function updateItemAction(formData: FormData) {
   const workspacePath = formData.get('workspacePath')
   const source = formData.get('source')
   const statusFilter = formData.get('statusFilter')
+  const query = formData.get('query')
+  const attentionSort = formData.get('attentionSort')
+  const captureSort = formData.get('captureSort')
   const status = formData.get('status')
   const userNote = formData.get('userNote')
 
@@ -56,6 +59,18 @@ export async function updateItemAction(formData: FormData) {
 
   if (typeof statusFilter === 'string' && statusFilter.length > 0) {
     nextUrl.set('status', statusFilter)
+  }
+
+  if (typeof query === 'string' && query.length > 0) {
+    nextUrl.set('query', query)
+  }
+
+  if (typeof attentionSort === 'string' && attentionSort.length > 0) {
+    nextUrl.set('attentionSort', attentionSort)
+  }
+
+  if (typeof captureSort === 'string' && captureSort.length > 0) {
+    nextUrl.set('captureSort', captureSort)
   }
 
   revalidatePath('/')

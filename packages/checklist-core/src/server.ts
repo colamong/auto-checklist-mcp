@@ -19,6 +19,8 @@ interface ListAttentionItemsOptions {
   workspacePath?: string
   source?: string
   status?: 'active' | ChecklistStatus
+  searchQuery?: string
+  sort?: 'priority' | 'updated_at'
   limit?: number
 }
 
@@ -26,6 +28,9 @@ interface DashboardSnapshotOptions {
   workspacePath?: string
   source?: string
   status?: 'active' | ChecklistStatus
+  searchQuery?: string
+  attentionSort?: 'priority' | 'updated_at'
+  captureSort?: 'captured_at_desc' | 'captured_at_asc'
   limit?: number
 }
 
@@ -71,6 +76,10 @@ function getTimestampSlug() {
 
 function quoteSqlLiteral(value: string) {
   return `'${value.replace(/'/g, "''")}'`
+}
+
+function buildSearchPattern(value: string) {
+  return `%${value.trim().toLocaleLowerCase()}%`
 }
 
 function ensureStorageRoot() {
@@ -388,7 +397,34 @@ export async function listAttentionItems(options: ListAttentionItemsOptions = {}
     parameters.push(options.source)
   }
 
+  if (options.searchQuery) {
+    const searchPattern = buildSearchPattern(options.searchQuery)
+    conditions.push('(LOWER(captures.summary) LIKE ? OR LOWER(checklist_items.title) LIKE ?)')
+    parameters.push(searchPattern, searchPattern)
+  }
+
   parameters.push(options.limit ?? 25)
+
+  const orderBy =
+    options.sort === 'updated_at'
+      ? `
+        checklist_items.updated_at DESC,
+        CASE checklist_items.priority
+          WHEN 'critical' THEN 4
+          WHEN 'high' THEN 3
+          WHEN 'medium' THEN 2
+          ELSE 1
+        END DESC
+      `
+      : `
+        CASE checklist_items.priority
+          WHEN 'critical' THEN 4
+          WHEN 'high' THEN 3
+          WHEN 'medium' THEN 2
+          ELSE 1
+        END DESC,
+        checklist_items.updated_at DESC
+      `
 
   const rows = database
     .prepare(`
@@ -400,14 +436,7 @@ export async function listAttentionItems(options: ListAttentionItemsOptions = {}
       FROM checklist_items
       JOIN captures ON captures.id = checklist_items.capture_id
       WHERE ${conditions.join(' AND ')}
-      ORDER BY
-        CASE checklist_items.priority
-          WHEN 'critical' THEN 4
-          WHEN 'high' THEN 3
-          WHEN 'medium' THEN 2
-          ELSE 1
-        END DESC,
-        checklist_items.updated_at DESC
+      ORDER BY ${orderBy}
       LIMIT ?
     `)
     .all(...parameters) as Array<Record<string, unknown>>
@@ -417,50 +446,47 @@ export async function listAttentionItems(options: ListAttentionItemsOptions = {}
   return rows.map(mapAttentionItem)
 }
 
-export async function listRecentCaptures(limit = 12, workspacePath?: string, source?: string) {
+export async function listRecentCaptures(options: {
+  limit?: number
+  workspacePath?: string
+  source?: string
+  searchQuery?: string
+  sort?: 'captured_at_desc' | 'captured_at_asc'
+} = {}) {
   const database = getDatabase()
-  let rows: Array<Record<string, unknown>>
+  const conditions: string[] = []
+  const parameters: Array<string | number> = []
 
-  if (workspacePath && source) {
-    rows = database
-      .prepare(`
-        SELECT *
-        FROM captures
-        WHERE workspace_path = ? AND source = ?
-        ORDER BY captured_at DESC
-        LIMIT ?
-      `)
-      .all(workspacePath, source, limit) as Array<Record<string, unknown>>
-  } else if (workspacePath) {
-    rows = database
-      .prepare(`
-        SELECT *
-        FROM captures
-        WHERE workspace_path = ?
-        ORDER BY captured_at DESC
-        LIMIT ?
-      `)
-      .all(workspacePath, limit) as Array<Record<string, unknown>>
-  } else if (source) {
-    rows = database
-      .prepare(`
-        SELECT *
-        FROM captures
-        WHERE source = ?
-        ORDER BY captured_at DESC
-        LIMIT ?
-      `)
-      .all(source, limit) as Array<Record<string, unknown>>
-  } else {
-    rows = database
-      .prepare(`
-        SELECT *
-        FROM captures
-        ORDER BY captured_at DESC
-        LIMIT ?
-      `)
-      .all(limit) as Array<Record<string, unknown>>
+  if (options.workspacePath) {
+    conditions.push('captures.workspace_path = ?')
+    parameters.push(options.workspacePath)
   }
+
+  if (options.source) {
+    conditions.push('captures.source = ?')
+    parameters.push(options.source)
+  }
+
+  if (options.searchQuery) {
+    const searchPattern = buildSearchPattern(options.searchQuery)
+    conditions.push('(LOWER(captures.summary) LIKE ? OR LOWER(checklist_items.title) LIKE ?)')
+    parameters.push(searchPattern, searchPattern)
+  }
+
+  parameters.push(options.limit ?? 12)
+
+  const rows = database
+    .prepare(`
+      SELECT DISTINCT captures.*
+      FROM captures
+      LEFT JOIN checklist_items ON checklist_items.capture_id = captures.id
+      ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
+      ORDER BY captures.captured_at ${
+        options.sort === 'captured_at_asc' ? 'ASC' : 'DESC'
+      }
+      LIMIT ?
+    `)
+    .all(...parameters) as Array<Record<string, unknown>>
 
   database.close()
 
@@ -533,17 +559,22 @@ export async function getDashboardSnapshot(options: DashboardSnapshotOptions = {
     workspacePath: options.workspacePath,
     source: options.source,
     status: options.status,
+    searchQuery: options.searchQuery,
+    sort: options.attentionSort,
     limit: options.limit ?? 12,
   })
-  const recentCaptures = await listRecentCaptures(
-    options.limit ?? 12,
-    options.workspacePath,
-    options.source,
-  )
+  const recentCaptures = await listRecentCaptures({
+    limit: options.limit ?? 12,
+    workspacePath: options.workspacePath,
+    source: options.source,
+    searchQuery: options.searchQuery,
+    sort: options.captureSort,
+  })
   const allActiveItems = await listAllActiveItems({
     workspacePath: options.workspacePath,
     source: options.source,
     status: options.status,
+    searchQuery: options.searchQuery,
   })
 
   return {
@@ -560,6 +591,7 @@ async function listAllActiveItems(options: {
   workspacePath?: string
   source?: string
   status?: 'active' | ChecklistStatus
+  searchQuery?: string
 }) {
   const database = getDatabase()
   const conditions = [`checklist_items.kind = 'needs_human'`]
@@ -580,6 +612,12 @@ async function listAllActiveItems(options: {
   if (options.source) {
     conditions.push('captures.source = ?')
     parameters.push(options.source)
+  }
+
+  if (options.searchQuery) {
+    const searchPattern = buildSearchPattern(options.searchQuery)
+    conditions.push('(LOWER(captures.summary) LIKE ? OR LOWER(checklist_items.title) LIKE ?)')
+    parameters.push(searchPattern, searchPattern)
   }
 
   const rows = database

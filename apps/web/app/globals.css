@@ -136,7 +136,7 @@ h3 {
 
 .filter-form {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 180px)) auto;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
   align-items: end;
 }
@@ -145,10 +145,16 @@ h3 {
   margin-top: 0;
 }
 
+.filter-form .search-field {
+  grid-column: span 2;
+}
+
 .filter-actions {
   display: flex;
   gap: 10px;
   align-items: center;
+  justify-content: flex-end;
+  grid-column: 1 / -1;
 }
 
 .filter-chip {
@@ -427,8 +433,8 @@ textarea {
     grid-template-columns: 1fr;
   }
 
-  .filter-form {
-    grid-template-columns: 1fr 1fr;
+  .filter-form .search-field {
+    grid-column: span 1;
   }
 
   .detail-panel {

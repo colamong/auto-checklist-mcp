@@ -18,6 +18,8 @@ const attentionStatusOptions: Array<{
 ]
 
 type AttentionStatusFilter = 'active' | 'open' | 'in_progress' | 'blocked'
+type AttentionSort = 'priority' | 'updated_at'
+type CaptureSort = 'captured_at_desc' | 'captured_at_asc'
 
 const triageStatusOptions: ChecklistStatus[] = [
   'open',
@@ -25,6 +27,16 @@ const triageStatusOptions: ChecklistStatus[] = [
   'blocked',
   'done',
   'dismissed',
+]
+
+const attentionSortOptions: Array<{ value: AttentionSort; label: string }> = [
+  { value: 'priority', label: 'Urgency first' },
+  { value: 'updated_at', label: 'Recently updated' },
+]
+
+const captureSortOptions: Array<{ value: CaptureSort; label: string }> = [
+  { value: 'captured_at_desc', label: 'Newest first' },
+  { value: 'captured_at_asc', label: 'Oldest first' },
 ]
 
 function formatDate(value: string) {
@@ -64,12 +76,25 @@ function normalizeAttentionStatus(
   return 'active'
 }
 
+function normalizeAttentionSort(value: string | string[] | undefined): AttentionSort {
+  return normalize(value) === 'updated_at' ? 'updated_at' : 'priority'
+}
+
+function normalizeCaptureSort(value: string | string[] | undefined): CaptureSort {
+  return normalize(value) === 'captured_at_asc'
+    ? 'captured_at_asc'
+    : 'captured_at_desc'
+}
+
 function buildHref(
   params: {
     captureId?: string
     workspacePath?: string
     source?: string
     status?: string
+    query?: string
+    attentionSort?: string
+    captureSort?: string
   },
 ) {
   const searchParams = new URLSearchParams()
@@ -90,6 +115,18 @@ function buildHref(
     searchParams.set('status', params.status)
   }
 
+  if (params.query) {
+    searchParams.set('query', params.query)
+  }
+
+  if (params.attentionSort) {
+    searchParams.set('attentionSort', params.attentionSort)
+  }
+
+  if (params.captureSort) {
+    searchParams.set('captureSort', params.captureSort)
+  }
+
   const search = searchParams.toString()
   return search ? `/?${search}` : '/'
 }
@@ -100,6 +137,7 @@ function captureMatchesFilters(
     workspacePath?: string
     source?: string
     status: AttentionStatusFilter
+    query?: string
   },
 ) {
   if (filters.workspacePath && capture.workspacePath !== filters.workspacePath) {
@@ -108,6 +146,19 @@ function captureMatchesFilters(
 
   if (filters.source && capture.source !== filters.source) {
     return false
+  }
+
+  if (filters.query) {
+    const normalizedQuery = filters.query.toLocaleLowerCase()
+    const matchesQuery =
+      capture.summary.toLocaleLowerCase().includes(normalizedQuery) ||
+      capture.items.some((item) =>
+        item.title.toLocaleLowerCase().includes(normalizedQuery),
+      )
+
+    if (!matchesQuery) {
+      return false
+    }
   }
 
   if (filters.status === 'active') {
@@ -149,7 +200,14 @@ function CaptureLink({
 }: {
   capture: CaptureRecord
   active: boolean
-  filters: { workspacePath?: string; source?: string; status?: string }
+  filters: {
+    workspacePath?: string
+    source?: string
+    status?: string
+    query?: string
+    attentionSort?: string
+    captureSort?: string
+  }
 }) {
   return (
     <Link
@@ -159,6 +217,9 @@ function CaptureLink({
         workspacePath: filters.workspacePath,
         source: filters.source,
         status: filters.status,
+        query: filters.query,
+        attentionSort: filters.attentionSort,
+        captureSort: filters.captureSort,
       })}
     >
       <div>
@@ -175,7 +236,14 @@ function CaptureDetail({
   filters,
 }: {
   capture: CapturedResponse
-  filters: { workspacePath?: string; source?: string; status?: string }
+  filters: {
+    workspacePath?: string
+    source?: string
+    status?: string
+    query?: string
+    attentionSort?: string
+    captureSort?: string
+  }
 }) {
   return (
     <section className="panel detail-panel">
@@ -211,6 +279,13 @@ function CaptureDetail({
             />
             <input name="source" type="hidden" value={filters.source ?? ''} />
             <input name="statusFilter" type="hidden" value={filters.status ?? ''} />
+            <input name="query" type="hidden" value={filters.query ?? ''} />
+            <input
+              name="attentionSort"
+              type="hidden"
+              value={filters.attentionSort ?? ''}
+            />
+            <input name="captureSort" type="hidden" value={filters.captureSort ?? ''} />
 
             <div className="item-top">
               <div>
@@ -266,8 +341,18 @@ export default async function HomePage({
     workspacePath: normalize(params?.workspacePath),
     source: normalize(params?.source),
     status: normalizeAttentionStatus(params?.status),
+    query: normalize(params?.query),
+    attentionSort: normalizeAttentionSort(params?.attentionSort),
+    captureSort: normalizeCaptureSort(params?.captureSort),
   }
-  const dashboard = await getDashboardSnapshot(filters)
+  const dashboard = await getDashboardSnapshot({
+    workspacePath: filters.workspacePath,
+    source: filters.source,
+    status: filters.status,
+    searchQuery: filters.query,
+    attentionSort: filters.attentionSort,
+    captureSort: filters.captureSort,
+  })
   const requestedCaptureId = normalize(params?.captureId)
 
   let selectedCapture: CapturedResponse | null = null
@@ -296,7 +381,14 @@ export default async function HomePage({
     }
   }
 
-  const hasFilters = Boolean(filters.workspacePath || filters.source || filters.status !== 'active')
+  const hasFilters = Boolean(
+    filters.workspacePath ||
+      filters.source ||
+      filters.query ||
+      filters.status !== 'active' ||
+      filters.attentionSort !== 'priority' ||
+      filters.captureSort !== 'captured_at_desc',
+  )
   const activeCaptureId = selectedCapture?.id ?? null
 
   return (
@@ -339,6 +431,15 @@ export default async function HomePage({
               type="hidden"
               value={activeCaptureId ?? ''}
             />
+            <label className="field search-field">
+              <span>Search</span>
+              <input
+                defaultValue={filters.query ?? ''}
+                name="query"
+                placeholder="summary 또는 item title 검색"
+              />
+            </label>
+
             <label className="field">
               <span>Workspace</span>
               <input
@@ -368,6 +469,28 @@ export default async function HomePage({
               </select>
             </label>
 
+            <label className="field">
+              <span>Attention order</span>
+              <select defaultValue={filters.attentionSort} name="attentionSort">
+                {attentionSortOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
+              <span>Recent capture order</span>
+              <select defaultValue={filters.captureSort} name="captureSort">
+                {captureSortOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <div className="filter-actions">
               <button className="action-button" type="submit">
                 Apply filters
@@ -380,6 +503,11 @@ export default async function HomePage({
         </header>
 
         <div className="filter-summary">
+          <FilterChip
+            active={filters.query !== undefined}
+            label="search"
+            value={filters.query ?? 'any'}
+          />
           <FilterChip
             active={filters.workspacePath !== undefined}
             label="workspace"
@@ -394,6 +522,16 @@ export default async function HomePage({
             active={filters.status !== 'active'}
             label="status"
             value={filters.status}
+          />
+          <FilterChip
+            active={filters.attentionSort !== 'priority'}
+            label="attention order"
+            value={filters.attentionSort}
+          />
+          <FilterChip
+            active={filters.captureSort !== 'captured_at_desc'}
+            label="recent order"
+            value={filters.captureSort}
           />
         </div>
 
@@ -418,6 +556,9 @@ export default async function HomePage({
                   workspacePath: filters.workspacePath,
                   source: filters.source,
                   status: filters.status,
+                  query: filters.query,
+                  attentionSort: filters.attentionSort,
+                  captureSort: filters.captureSort,
                 })}
                 key={item.id}
               >

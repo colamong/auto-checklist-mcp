@@ -1,11 +1,6 @@
 export const templateName = 'Auto Checklist'
 
-export type ChecklistStatus =
-  | 'open'
-  | 'in_progress'
-  | 'blocked'
-  | 'done'
-  | 'dismissed'
+export type ChecklistStatus = 'open' | 'in_progress' | 'blocked' | 'done' | 'dismissed'
 
 export type ChecklistPriority = 'low' | 'medium' | 'high' | 'critical'
 
@@ -68,12 +63,34 @@ export interface AttentionItem extends ChecklistItem {
   capturedAt: string
 }
 
+export interface BriefingEntry {
+  title: string
+  detail: string
+  source: 'capture' | 'spec' | 'task' | 'derived'
+}
+
+export interface BriefingEvidence {
+  label: string
+  detail: string
+}
+
+export interface BriefingSnapshot {
+  stage: 'Shaping' | 'Building' | 'Blocked' | 'Review' | 'QA' | 'Ready To Share'
+  summary: string
+  needsHuman: BriefingEntry[]
+  nextActions: BriefingEntry[]
+  blockers: BriefingEntry[]
+  evidence: BriefingEvidence[]
+  updatedAt: string
+}
+
 export interface DashboardSnapshot {
   summary: {
     open: number
     needsHuman: number
     captures: number
   }
+  briefing: BriefingSnapshot | null
   attentionItems: AttentionItem[]
   recentCaptures: CaptureRecord[]
 }

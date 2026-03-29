@@ -1,5 +1,5 @@
 import process from 'node:process'
-import { captureHandoff } from '../packages/checklist-core/src/server.ts'
+import { captureHandoff, updateItemStatus } from '../packages/checklist-core/src/server.ts'
 
 const realisticFixtures = [
   {
@@ -52,7 +52,8 @@ const realisticFixtures = [
     source: 'codex',
     workspacePath: '/Users/minseok/git/auto-checklist-demo-alt',
     summary: '별도 workspace에서 확인할 로컬 검토 항목 1건이 남아 있다.',
-    rawResponse: `1. 별도 workspace에서도 recent capture lookup이 기대대로 동작하는지 확인해야 합니다.`,
+    rawResponse:
+      '1. 별도 workspace에서도 recent capture lookup이 기대대로 동작하는지 확인해야 합니다.',
     conversationId: 'dogfood_conv_codex_002',
     agentSessionId: 'dogfood_session_codex_002',
     items: [
@@ -66,15 +67,88 @@ const realisticFixtures = [
   },
 ]
 
+const briefingStateFixtures = [
+  {
+    source: 'codex',
+    workspacePath: '/Users/minseok/git/auto-checklist',
+    summary: '개발은 진행 중이지만 사람 결정 1건과 명시적 blocker 1건이 남아 있다.',
+    rawResponse: `1. 외부 서비스 접근 권한이 아직 없어서 다음 검증 단계로 못 넘어갑니다.
+2. 운영자가 테스트 계정 범위를 확정해야 합니다.`,
+    conversationId: 'dogfood_conv_briefing_001',
+    agentSessionId: 'dogfood_session_briefing_001',
+    items: [
+      {
+        title: '테스트 계정 범위 확정',
+        details: '운영자가 어떤 계정 권한을 테스트에 포함할지 결정해야 한다.',
+        kind: 'needs_human',
+        priority: 'high',
+      },
+      {
+        title: '외부 API 접근 권한 대기',
+        details: '필수 API 자격 증명이 아직 없어 다음 검증 단계가 막혀 있다.',
+        kind: 'needs_human',
+        priority: 'critical',
+      },
+    ],
+    itemUpdates: [
+      {
+        title: '외부 API 접근 권한 대기',
+        status: 'blocked',
+        userNote: 'seeded blocked state for briefing validation',
+      },
+    ],
+  },
+  {
+    source: 'claude-code',
+    workspacePath: '/Users/minseok/git/auto-checklist',
+    summary: '리뷰 전에 사람이 확인할 설명 문구와 QA 범위를 정리해야 한다.',
+    rawResponse: `1. 시연 전에 설명 문구를 더 줄여야 합니다.
+2. 어떤 플로우까지 QA할지 운영 기준이 필요합니다.`,
+    conversationId: 'dogfood_conv_briefing_002',
+    agentSessionId: 'dogfood_session_briefing_002',
+    items: [
+      {
+        title: '시연 문구 한 줄로 정리',
+        details: '비개발자가 이해할 수 있는 소개 문구를 사람이 최종 확인해야 한다.',
+        kind: 'needs_human',
+        priority: 'medium',
+      },
+      {
+        title: 'QA 범위 합의',
+        details: '이번 시연에서 어디까지 검증할지 운영 기준을 정해야 한다.',
+        kind: 'needs_human',
+        priority: 'medium',
+      },
+    ],
+  },
+]
+
 function printUsage() {
-  console.error('Usage: pnpm dogfood[:handoffs] [seed|describe]')
+  console.error('Usage: pnpm dogfood[:handoffs] [seed|seed-briefing|describe]')
 }
 
-async function seedFixtures() {
+async function seedFixtures(fixtures = realisticFixtures) {
   const captures = []
 
-  for (const fixture of realisticFixtures) {
+  for (const fixture of fixtures) {
     const result = await captureHandoff(fixture)
+
+    if (fixture.itemUpdates) {
+      for (const update of fixture.itemUpdates) {
+        const matchedItem = result.capture.items.find((item) => item.title === update.title)
+
+        if (!matchedItem) {
+          throw new Error(`Seed item not found for update: ${update.title}`)
+        }
+
+        await updateItemStatus({
+          itemId: matchedItem.id,
+          status: update.status,
+          userNote: update.userNote,
+        })
+      }
+    }
+
     captures.push({
       captureId: result.capture.id,
       source: result.capture.source,
@@ -120,6 +194,9 @@ async function main() {
   switch (command) {
     case 'seed':
       await seedFixtures()
+      return
+    case 'seed-briefing':
+      await seedFixtures(briefingStateFixtures)
       return
     case 'describe':
       describeFixtures()

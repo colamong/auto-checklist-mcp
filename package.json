@@ -20,8 +20,10 @@
     "storage:export": "node --import tsx scripts/storage.mjs export",
     "dogfood": "node --import tsx scripts/dogfood-handoffs.mjs seed",
     "dogfood:handoffs": "node --import tsx scripts/dogfood-handoffs.mjs seed",
+    "dogfood:briefing": "node --import tsx scripts/dogfood-handoffs.mjs seed-briefing",
     "dogfood:describe": "node --import tsx scripts/dogfood-handoffs.mjs describe",
-    "task:new": "node scripts/new-task.mjs"
+    "task:new": "node scripts/new-task.mjs",
+    "mvp:new": "node scripts/mvp-init.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

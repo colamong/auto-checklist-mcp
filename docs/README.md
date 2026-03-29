@@ -12,6 +12,7 @@ Second-brain scaffold for the local MCP service.
 ## Map
 
 - [ADRs](./adr/README.md)
+- [MVPs](./mvps/README.md)
 - [Tasks](./tasks/README.md)
 - [Planning](./planning/README.md)
 - [Worklog](./worklog.md)
